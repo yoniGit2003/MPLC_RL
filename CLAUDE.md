@@ -47,14 +47,17 @@ Work happens on two PCs, with the folder in OneDrive. See "Working across two PC
 - **Risks:** reward hacking (audit on held-out instances), RL sample cost (reduced 350x350 grids for training), baseline non-reproducibility (Stage A gate).
 
 ## Current status (UPDATE THIS at the end of each work session)
-- Last updated: 2026-11-20
-- Stage A code is written but has NOT been run on the cluster yet.
+- Last updated: 2026-11-20 (evening, after Stage A run)
+- Stage A has run on the cluster (job 289, 36/36 designs, 1h14m, results in `outputs/wfm_vs_ga_sorter/` (renamed by the user from `wfm_vs_ga_sorter_2026-11-20_1653_job289`); only its `run.log` and figures are in git, the `.pt` files with the masks are local and in OneDrive).
+  - N=55, M=5: GA crosstalk 2.09% (paper ~2%, matches), WFM 13.3% (paper ~18%, 26% lower, outside the +-20% gate); WFM/GA ratio 6.4x vs ~9x. M=3 curves and all trends match the paper. 5 planes beat 3 planes for both methods.
+  - Open question: our own WFM implementation looks stronger than the paper's. Check it before the RL work.
+  - Padded evaluation (log numbers) is worse than the unpadded trace (GA N=55 M=5: 2.09% vs ~0.8%).
   - GA is a faithful port of the authors' notebook. WFM is our own implementation (it isn't in their repo).
-  - The run: WFM and GA for N in {3,6,10,15,21,28,36,45,55} x M in {3,5}, 700 px, up to 1000 iterations (GA stops early), single precision (complex64) on the cluster GPU. One cluster job (`stage_a.sbatch`), no smoke jobs.
+  - The run: WFM and GA for N in {3,6,10,15,21,28,36,45,55} x M in {3,5}, 700 px, up to 1000 iterations (GA stops early), single precision (complex64) on the cluster GPU. One cluster job (`wfm_vs_ga_sorter.sbatch`), no smoke jobs.
   - Job 287 ran on the CPU by mistake (PyTorch too new for the driver) and was cancelled after 4 designs; its folder `2026-11-20_1602_job287` on the cluster is not the real run.
 - Data: `data/Speckle_sorter_bases.mat` (158 MB, gitignored) comes from the authors' repo. It is downloaded automatically on first use (`ensure_data` in `mplc/sorter.py`); the authors' repo has no license, so never publish it.
 - Both PCs can reach the cluster (own SSH key each, TAU VPN required).
-- Next: submit the Stage A job, then compare `run.log` and the figures with the paper (d=55, M=5: C_r ~18% WFM vs ~2% GA).
+- Next: decide whether the WFM gap matters (see open question), then continue Stage A step 3 (traces over seeds) once seeds exist.
 
 ## Code layout
 - `mplc/optics.py`: SystemConfig, angular-spectrum propagation, and the `MPLC` class (forward/backward passes, Fourier lens to the output plane). It counts "propagations" (all modes across one gap or the lens), the compute unit for comparing methods (later also GA+RL).
@@ -63,11 +66,11 @@ Work happens on two PCs, with the folder in OneDrive. See "Working across two PC
   - Metrics: crosstalk, efficiency and localised fidelity. `evaluate_padded` is the final evaluation without FFT wrap-around.
   - `History`: the optimisation trace.
 - `mplc/algorithms.py`: the two design methods, gradient ascent (`run_ga`, `GAConfig`) and wavefront matching (`run_wfm`, `WFMConfig`).
-- `run_comparison.py`: runs both methods over a grid of N and M and writes `outputs/stage_a/<date_time>[_job<id>]/`.
+- `run_comparison.py`: runs both methods over a grid of N and M and writes `outputs/wfm_vs_ga_sorter_<date_time>[_job<id>]/` (one folder holds the log, `.pt` files and figures).
   - `run.log`: every number, with a fixed structure written only by code: [run], [definitions], [system], configs, [results] (one row per design, columns ready for GA+RL rows later), [per_mode] and [trace ...] for the largest design, [files]. It contains our results only, never the paper's. Nothing is printed to the console.
   - One `.pt` per design (plain dicts, `torch.load(weights_only=True)`).
 - `make_figures.py`: builds `crosstalk_vs_modes.png`, `mode_gallery.png`, `crosstalk_matrix.png`, `convergence.png` from a run folder. The paper's Fig. 2 crosstalk values (read by eye, approximate) live only here.
-- `stage_a.sbatch`: the Slurm job for the Stage A grid (see `CLUSTER.md`).
+- `wfm_vs_ga_sorter.sbatch`: the Slurm job for that grid (see `CLUSTER.md`).
 - Known notebook-vs-paper differences:
   - The notebook defaults to 3 planes, while the paper anchor uses 5.
   - The notebook updates masks one at a time (sequential), not all at once.

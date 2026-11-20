@@ -1,6 +1,6 @@
-"""Stage A: design the speckle sorter with WFM and GA over a grid of mode and plane counts.
+"""Design the speckle sorter with WFM and GA over a grid of mode and plane counts.
 
-Everything goes into one folder, outputs/stage_a/<date_time>[_job<slurm id>]/:
+Everything goes into one folder, outputs/wfm_vs_ga_sorter_<date_time>[_job<slurm id>]/:
   run.log                  every number from the run (nothing is printed to the console)
   <method>_N<n>_M<m>.pt    masks, trace and final metrics of each design
   *.png                    figures, made at the end by make_figures.py
@@ -30,6 +30,7 @@ from mplc.algorithms import GAConfig, WFMConfig, run_ga, run_wfm
 from mplc.optics import MPLC, SystemConfig
 from mplc.sorter import BASES_SIZE, DATA_PATH, History, SorterMetrics, SorterTask, evaluate_padded, load_speckle_sorter
 
+RUN_NAME = "wfm_vs_ga_sorter"  # prefix of the output folder
 DEFAULT_MODES = [3, 6, 10, 15, 21, 28, 36, 45, 55]
 DEFAULT_PLANES = [3, 5]
 TARGET_CROSSTALK = 0.05
@@ -54,7 +55,7 @@ DEFINITIONS = [
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--data", type=Path, default=DATA_PATH, help="downloaded automatically if missing")
-    p.add_argument("--out-root", type=Path, default=Path("outputs/stage_a"))
+    p.add_argument("--out-root", type=Path, default=Path("outputs"))
     p.add_argument("--modes", type=int, nargs="+", default=DEFAULT_MODES)
     p.add_argument("--planes", type=int, nargs="+", default=DEFAULT_PLANES)
     p.add_argument("--n-px", type=int, default=700)
@@ -78,7 +79,7 @@ def git_commit() -> str:
 
 
 def run_folder(root: Path) -> Path:
-    name = datetime.now().strftime("%Y-%m-%d_%H%M")
+    name = f"{RUN_NAME}_{datetime.now().strftime('%Y-%m-%d_%H%M')}"
     if os.environ.get("SLURM_JOB_ID"):
         name += f"_job{os.environ['SLURM_JOB_ID']}"
     folder = root / name

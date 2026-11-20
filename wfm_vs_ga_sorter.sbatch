@@ -1,9 +1,9 @@
 #!/bin/bash
-# Stage A on the cluster: WFM and GA over the full grid, one log + figures per run.
+# WFM vs GA speckle sorter on the cluster: the full grid, one log + figures per run.
 # Submit from ~/mplc_rl (see CLUSTER.md):
-#   sbatch --export=ALL,GIT_COMMIT=<commit> stage_a.sbatch [extra run_comparison.py arguments]
-# Output: outputs/stage_a/<date_time>_job<id>/   GPU info, errors and pip messages: slurm-<id>.out
-#SBATCH --job-name=stage_a
+#   sbatch --export=ALL,GIT_COMMIT=<commit> wfm_vs_ga_sorter.sbatch [extra run_comparison.py arguments]
+# Output: outputs/wfm_vs_ga_sorter_<date_time>_job<id>/   GPU info, errors and pip messages: slurm-<id>.out
+#SBATCH --job-name=wfm_vs_ga_sorter
 #SBATCH --partition=fullservers
 #SBATCH --gres=gpu:1
 #SBATCH --mem=16G

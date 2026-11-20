@@ -3,7 +3,12 @@ __pycache__/
 .venv/
 venv/
 .ipynb_checkpoints/
-outputs/
+# outputs/: only each run folder's run.log and figures are tracked; masks (.pt) and slurm logs stay local
+outputs/*
+!outputs/*/
+outputs/*/*
+!outputs/*/run.log
+!outputs/*/*.png
 checkpoints/
 runs/
 logs/
@@ -13,7 +18,7 @@ data/
 *.npy
 *.npz
 
-# Cluster workflow (see CLUSTER.md): the job log stays local (downloaded results go to outputs/, ignored above)
+# Cluster workflow (see CLUSTER.md): the job log stays local
 jobs.log
 
 # ---- Editor settings (PyCharm) ----

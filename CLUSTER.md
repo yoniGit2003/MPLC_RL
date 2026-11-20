@@ -47,30 +47,30 @@ for each step, then report results.
 - The 2080 Ti is ~30x slower in double precision, so runs use `--single` (complex64).
 
 ## Job scripts
-- `stage_a.sbatch`: the Stage A grid (WFM and GA). It prints the GPU into `slurm-<jobid>.out`, creates
+- `wfm_vs_ga_sorter.sbatch`: the WFM vs GA grid. It prints the GPU into `slurm-<jobid>.out`, creates
   `.venv` if missing, installs the CUDA 12.4 PyTorch and `requirements.txt` (quick when already
   installed), then runs `run_comparison.py --device cuda --single` with any extra arguments.
-- Results: `outputs/stage_a/<date_time>_job<jobid>/` with `run.log`, the `.pt` files and the figures.
+- Results: `outputs/wfm_vs_ga_sorter_<date_time>_job<jobid>/` with `run.log`, the `.pt` files and the figures.
   The folder name contains the job ID, so `jobs.log` is enough to find it.
 
 ## The workflow (VPN on; run from the local project root)
 Let `H = eprojuser005@132.66.53.160`.
 1. Upload the code (every time):
    `ssh -o BatchMode=yes H "mkdir -p mplc_rl/data"`
-   `scp -r mplc run_comparison.py make_figures.py requirements.txt stage_a.sbatch H:~/mplc_rl/`
+   `scp -r mplc run_comparison.py make_figures.py requirements.txt wfm_vs_ga_sorter.sbatch H:~/mplc_rl/`
    First time only (or if missing on the cluster), the data:
    `scp data\Speckle_sorter_bases.mat H:~/mplc_rl/data/`
 2. Submit, passing the local commit (the cluster copy has no git). Commit local changes first, so the
    commit really matches the uploaded code:
-   `ssh -o BatchMode=yes H "cd mplc_rl && sbatch --export=ALL,GIT_COMMIT=<git rev-parse --short HEAD> stage_a.sbatch"`
+   `ssh -o BatchMode=yes H "cd mplc_rl && sbatch --export=ALL,GIT_COMMIT=<git rev-parse --short HEAD> wfm_vs_ga_sorter.sbatch"`
    → note the job ID.
 3. Log it: append a line to `jobs.log` in the local project root:
    `<date time> | <jobid> | <script> | <short description>`
    (so a later session can find the job after the PC was off).
 4. Poll `squeue` about every minute (longer for long jobs) until the job is gone, then check `sacct`.
 5. Download into the local project:
-   `scp -r "H:~/mplc_rl/outputs/stage_a/*_job<jobid>" .\outputs\stage_a\`
-   `scp H:~/mplc_rl/slurm-<jobid>.out .\outputs\stage_a\`
+   `scp -r "H:~/mplc_rl/outputs/*_job<jobid>" .\outputs\`
+   `scp H:~/mplc_rl/slurm-<jobid>.out .\outputs\<the run folder just downloaded>\`
 6. Read `run.log` and the figures and summarize the results for the user. If it failed, read
    `slurm-<jobid>.out`, fix the problem, and resubmit (repeat from step 1). For bigger problems
    (wrong approach, no GPU, repeated failures) stop and ask.

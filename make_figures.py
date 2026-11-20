@@ -1,6 +1,6 @@
-"""Figures for a Stage A run folder, built only from its saved .pt files.
+"""Figures for a run folder of run_comparison.py, built only from its saved .pt files.
 
-    python make_figures.py outputs/stage_a/<run folder>
+    python make_figures.py outputs/<run folder>
 
 run_comparison.py calls this at the end of a run; rerun it any time to restyle the plots
 without redoing the designs. It writes:
