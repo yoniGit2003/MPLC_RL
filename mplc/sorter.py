@@ -178,7 +178,7 @@ def evaluate_padded(mplc: MPLC, masks: torch.Tensor, task: SorterTask, pad: int 
         field = wide.step_forward(field, wide_masks[p])
 
     field = field[..., pad:pad + n, pad:pad + n]  # crop first: the Fourier lens rescales the field if the grid size differs
-    psi = MPLC.to_output_plane(field, masks[-1])
+    psi = mplc.to_output_plane(field, masks[-1])
     return sorter_metrics(psi, task)
 
 
@@ -186,16 +186,32 @@ def evaluate_padded(mplc: MPLC, masks: torch.Tensor, task: SorterTask, pad: int 
 
 @dataclass
 class History:
+    """Metrics recorded every few iterations of a design run.
+
+    `propagations` is the design cost spent up to that point (see `optics.py`).
+    `iterations_run` / `propagations_total` describe the whole run, including early stopping.
+    """
     iteration: list[int] = field(default_factory=list)
+    propagations: list[int] = field(default_factory=list)
     crosstalk: list[float] = field(default_factory=list)
     efficiency: list[float] = field(default_factory=list)
     loc_fidelity: list[float] = field(default_factory=list)
+    iterations_run: int = 0
+    propagations_total: int = 0
 
-    def record(self, iteration: int, m: SorterMetrics) -> None:
+    def record(self, iteration: int, propagations: int, m: SorterMetrics) -> None:
         self.iteration.append(iteration)
+        self.propagations.append(propagations)
         self.crosstalk.append(m.crosstalk)
         self.efficiency.append(m.efficiency)
         self.loc_fidelity.append(m.loc_fidelity)
 
-    def as_dict(self) -> dict[str, list]:
+    def propagations_to_reach(self, crosstalk: float) -> int | None:
+        """Cost of the first recorded point with crosstalk <= `crosstalk`, or None if never reached."""
+        for p, c in zip(self.propagations, self.crosstalk):
+            if c <= crosstalk:
+                return p
+        return None
+
+    def as_dict(self) -> dict:
         return dict(self.__dict__)

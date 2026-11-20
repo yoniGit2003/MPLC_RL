@@ -48,20 +48,25 @@ Work happens on two PCs, with the folder in OneDrive. See "Working across two PC
 
 ## Current status (UPDATE THIS at the end of each work session)
 - Last updated: 2026-11-20
-- Stage A code is written but has NOT been run yet: the `mplc/` package plus `run_comparison.py`.
+- Stage A code is written but has NOT been run on the cluster yet.
   - GA is a faithful port of the authors' notebook. WFM is our own implementation (it isn't in their repo).
+  - The run: WFM and GA for N in {3,6,10,15,21,28,36,45,55} x M in {3,5}, 700 px, up to 1000 iterations (GA stops early). One cluster job (`stage_a.sbatch`), no smoke jobs.
 - Data: `data/Speckle_sorter_bases.mat` (158 MB, gitignored) comes from the authors' repo. It is downloaded automatically on first use (`ensure_data` in `mplc/sorter.py`); the authors' repo has no license, so never publish it.
-- PyTorch is not installed on PC #1 yet (`pip install -r requirements.txt`).
-- Next: install torch, run small smoke tests (e.g. `--modes 10 --planes 3 --n-px 400 --iterations 30`), then the full d=55, M=5 run. Compare against C_r 18% (WFM) vs 2% (GA).
+- Both PCs can reach the cluster (own SSH key each, TAU VPN required).
+- Next: submit the Stage A job, then compare `run.log` and the figures with the paper (d=55, M=5: C_r ~18% WFM vs ~2% GA).
 
 ## Code layout
-- `mplc/optics.py`: SystemConfig, angular-spectrum propagation, and the `MPLC` class (forward/backward passes, Fourier lens to the output plane).
+- `mplc/optics.py`: SystemConfig, angular-spectrum propagation, and the `MPLC` class (forward/backward passes, Fourier lens to the output plane). It counts "propagations" (all modes across one gap or the lens), the compute unit for comparing methods (later also GA+RL).
 - `mplc/sorter.py`: the sorter task and how it is scored.
   - Data: `ensure_data` downloads the speckle bases into `data/` if missing; `load_speckle_sorter` loads them into a `SorterTask`.
   - Metrics: crosstalk, efficiency and localised fidelity. `evaluate_padded` is the final evaluation without FFT wrap-around.
   - `History`: the optimisation trace.
 - `mplc/algorithms.py`: the two design methods, gradient ascent (`run_ga`, `GAConfig`) and wavefront matching (`run_wfm`, `WFMConfig`).
-- `run_comparison.py`: CLI that runs both, evaluates them, saves to `outputs/stage_a/`, and prints a table against the paper.
+- `run_comparison.py`: runs both methods over a grid of N and M and writes `outputs/stage_a/<date_time>[_job<id>]/`.
+  - `run.log`: every number, with a fixed structure written only by code: [run], [definitions], [system], configs, [results] (one row per design, columns ready for GA+RL rows later), [per_mode] and [trace ...] for the largest design, [files]. It contains our results only, never the paper's. Nothing is printed to the console.
+  - One `.pt` per design (plain dicts, `torch.load(weights_only=True)`).
+- `make_figures.py`: builds `crosstalk_vs_modes.png`, `mode_gallery.png`, `crosstalk_matrix.png`, `convergence.png` from a run folder. The paper's Fig. 2 crosstalk values (read by eye, approximate) live only here.
+- `stage_a.sbatch`: the Slurm job for the Stage A grid (see `CLUSTER.md`).
 - Known notebook-vs-paper differences:
   - The notebook defaults to 3 planes, while the paper anchor uses 5.
   - The notebook updates masks one at a time (sequential), not all at once.
@@ -87,3 +92,6 @@ Work happens on two PCs, with the folder in OneDrive. See "Working across two PC
 ## Conventions
 - Python with PyTorch. Keep the physics (simulator, GA) separate from the RL layer (env, policy, training).
 - The user is a student. Explain the reasoning behind non-trivial choices briefly.
+- Name things descriptively (files, figures, tasks, sections): never F1, T1, S2 and the like.
+- No smoke jobs on the cluster; the routine is one clear job per run.
+- Keep the file count low; prefer extending an existing file over adding a new one.

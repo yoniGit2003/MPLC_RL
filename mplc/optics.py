@@ -7,10 +7,15 @@ field to the output plane.
 
 Fields are complex tensors with space on the last two dimensions, (..., n_px, n_px).
 Mask p applies exp(i * mask[p]) to the field arriving at plane p.
+
+Compute is measured in "propagations": one propagation moves all modes across one gap
+between planes (or through the Fourier lens). `MPLC.propagations` counts them, so design
+methods can be compared at equal cost; evaluation code runs inside `uncounted()`.
 """
 from __future__ import annotations
 
 import math
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 import torch
@@ -72,6 +77,9 @@ class MPLC:
         self._h_backward = transfer_function(cfg, -cfg.plane_spacing).to(device, dtype)
         self._h_input = transfer_function(cfg, cfg.input_distance).to(device, dtype)
 
+        self.propagations = 0
+        self._counting = True
+
     @property
     def n_planes(self) -> int:
         return self.cfg.n_planes
@@ -80,8 +88,21 @@ class MPLC:
         n = self.cfg.n_px
         return torch.zeros((self.n_planes, n, n), device=self.device, dtype=self.real_dtype)
 
-    @staticmethod
-    def _propagate(field: torch.Tensor, h: torch.Tensor) -> torch.Tensor:
+    @contextmanager
+    def uncounted(self):
+        """Propagations inside this block (e.g. measuring metrics) are not counted as design cost."""
+        previous, self._counting = self._counting, False
+        try:
+            yield
+        finally:
+            self._counting = previous
+
+    def _count(self) -> None:
+        if self._counting:
+            self.propagations += 1
+
+    def _propagate(self, field: torch.Tensor, h: torch.Tensor) -> torch.Tensor:
+        self._count()
         return ifft2(fft2(field) * h)
 
     def input_to_first_plane(self, inputs: torch.Tensor) -> torch.Tensor:
@@ -95,14 +116,14 @@ class MPLC:
         """Remove `mask`, then propagate back to the previous plane."""
         return self._propagate(field_after_mask * torch.exp(-1j * mask), self._h_backward)
 
-    @staticmethod
-    def to_output_plane(field_before_last_mask: torch.Tensor, last_mask: torch.Tensor) -> torch.Tensor:
+    def to_output_plane(self, field_before_last_mask: torch.Tensor, last_mask: torch.Tensor) -> torch.Tensor:
         """Apply the last mask, then the Fourier lens, giving the output-plane field psi."""
+        self._count()
         return fft2(field_before_last_mask * torch.exp(1j * last_mask))
 
-    @staticmethod
-    def output_to_last_plane(output_field: torch.Tensor) -> torch.Tensor:
+    def output_to_last_plane(self, output_field: torch.Tensor) -> torch.Tensor:
         """Inverse Fourier lens: output plane back to just after the last mask."""
+        self._count()
         return ifft2(output_field)
 
     def forward_fields(

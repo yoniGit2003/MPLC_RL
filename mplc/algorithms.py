@@ -1,7 +1,8 @@
 """The two phase-mask design methods for the speckle sorter: gradient ascent (GA) and wavefront matching (WFM).
 
 Both take an `MPLC` simulator and a `SorterTask`, start from all-zero masks unless given
-some, and return `(masks, History)`.
+some, and return `(masks, History)`. They print nothing; everything they measure is in the
+History, with the design cost in propagations (see `optics.py`).
 
 ----------------------------------------------------------------------------------------
 GA: gradient-ascent design
@@ -79,12 +80,12 @@ def run_ga(
     task: SorterTask,
     cfg: GAConfig,
     masks: torch.Tensor | None = None,
-    verbose: bool = True,
 ) -> tuple[torch.Tensor, History]:
     """Design the masks. Starts from all-zero phases unless `masks` is given."""
     masks = mplc.zero_masks() if masks is None else masks.clone()
     n_planes = mplc.n_planes
     history = History()
+    cost_start = mplc.propagations
 
     # Per-mode weights in the gradient sum; raised for modes sorted less efficiently so
     # the optimiser does not favour some modes at the expense of others.
@@ -110,21 +111,20 @@ def run_ga(
 
         if it % cfg.eval_every == 0:
             # fields[-1] is current: the last mask is the only one updated since, and it is applied here.
-            metrics = sorter_metrics(mplc.to_output_plane(fields[-1], masks[-1]), task)
-            history.record(it, metrics)
-            if verbose:
-                print(f"[GA ] iter {it:4d}  {metrics.summary()}")
+            with mplc.uncounted():
+                metrics = sorter_metrics(mplc.to_output_plane(fields[-1], masks[-1]), task)
+            history.record(it, mplc.propagations - cost_start, metrics)
 
             if cfg.early_stop and it > cfg.iterations / 3 and len(history.crosstalk) > 1:
                 if history.crosstalk[-2] - history.crosstalk[-1] < cfg.early_stop_delta:
-                    if verbose:
-                        print(f"[GA ] converged at iteration {it}")
                     break
 
             if cfg.equalize_efficiency:
                 eff = metrics.efficiency_per_mode.to(mplc.device, mplc.real_dtype)
                 weights = eff.max() / eff
 
+    history.iterations_run = it
+    history.propagations_total = mplc.propagations - cost_start
     return masks, history
 
 
@@ -152,12 +152,12 @@ def run_wfm(
     task: SorterTask,
     cfg: WFMConfig,
     masks: torch.Tensor | None = None,
-    verbose: bool = True,
 ) -> tuple[torch.Tensor, History]:
     """Design the masks. Starts from all-zero phases unless `masks` is given."""
     masks = mplc.zero_masks() if masks is None else masks.clone()
     n_planes = mplc.n_planes
     history = History()
+    cost_start = mplc.propagations
 
     first_plane = mplc.input_to_first_plane(task.inputs)
     last_plane_targets = mplc.output_to_last_plane(task.targets)
@@ -181,9 +181,10 @@ def run_wfm(
                 target = mplc.step_backward(target, masks[m])
 
         if it % cfg.eval_every == 0:
-            metrics = sorter_metrics(mplc.propagate_through(task.inputs, masks), task)
-            history.record(it, metrics)
-            if verbose:
-                print(f"[WFM] iter {it:4d}  {metrics.summary()}")
+            with mplc.uncounted():
+                metrics = sorter_metrics(mplc.propagate_through(task.inputs, masks), task)
+            history.record(it, mplc.propagations - cost_start, metrics)
 
+    history.iterations_run = cfg.iterations
+    history.propagations_total = mplc.propagations - cost_start
     return masks, history
