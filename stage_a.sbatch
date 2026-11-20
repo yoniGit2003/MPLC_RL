@@ -2,7 +2,7 @@
 # Stage A on the cluster: WFM and GA over the full grid, one log + figures per run.
 # Submit from ~/mplc_rl (see CLUSTER.md):
 #   sbatch --export=ALL,GIT_COMMIT=<commit> stage_a.sbatch [extra run_comparison.py arguments]
-# Output: outputs/stage_a/<date_time>_job<id>/   Errors and pip messages: slurm-<id>.out
+# Output: outputs/stage_a/<date_time>_job<id>/   GPU info, errors and pip messages: slurm-<id>.out
 #SBATCH --job-name=stage_a
 #SBATCH --partition=fullservers
 #SBATCH --gres=gpu:1
@@ -14,10 +14,17 @@
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
 
+nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+
 if [ ! -d .venv ]; then
     python3 -m venv .venv
 fi
 . .venv/bin/activate
+# The GPU driver supports CUDA 12.4 at most, so PyTorch must be a CUDA 12.4 build. The newest
+# PyTorch from PyPI needs a newer driver and silently falls back to the CPU.
+pip install --quiet --disable-pip-version-check "torch==2.6.0" --index-url https://download.pytorch.org/whl/cu124
 pip install --quiet --disable-pip-version-check -r requirements.txt
 
-python run_comparison.py "$@"
+# --device cuda: fail at once if the GPU is unusable instead of running on the CPU.
+# --single: complex64. The RTX 2080 Ti is ~30x slower in double precision.
+python run_comparison.py --device cuda --single "$@"

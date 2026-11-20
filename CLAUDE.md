@@ -50,7 +50,8 @@ Work happens on two PCs, with the folder in OneDrive. See "Working across two PC
 - Last updated: 2026-11-20
 - Stage A code is written but has NOT been run on the cluster yet.
   - GA is a faithful port of the authors' notebook. WFM is our own implementation (it isn't in their repo).
-  - The run: WFM and GA for N in {3,6,10,15,21,28,36,45,55} x M in {3,5}, 700 px, up to 1000 iterations (GA stops early). One cluster job (`stage_a.sbatch`), no smoke jobs.
+  - The run: WFM and GA for N in {3,6,10,15,21,28,36,45,55} x M in {3,5}, 700 px, up to 1000 iterations (GA stops early), single precision (complex64) on the cluster GPU. One cluster job (`stage_a.sbatch`), no smoke jobs.
+  - Job 287 ran on the CPU by mistake (PyTorch too new for the driver) and was cancelled after 4 designs; its folder `2026-11-20_1602_job287` on the cluster is not the real run.
 - Data: `data/Speckle_sorter_bases.mat` (158 MB, gitignored) comes from the authors' repo. It is downloaded automatically on first use (`ensure_data` in `mplc/sorter.py`); the authors' repo has no license, so never publish it.
 - Both PCs can reach the cluster (own SSH key each, TAU VPN required).
 - Next: submit the Stage A job, then compare `run.log` and the figures with the paper (d=55, M=5: C_r ~18% WFM vs ~2% GA).

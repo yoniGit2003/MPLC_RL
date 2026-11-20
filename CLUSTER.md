@@ -17,7 +17,8 @@ for each step, then report results.
      The first time it asks to trust the host: `yes`. Then the cluster password. No output means success.
   3. Test: `ssh -o BatchMode=yes eprojuser005@132.66.53.160 hostname` must print `srvr-mgmt...` with no prompt.
   "Permission denied (publickey,...)" means the key is not on the server yet; repeat step 2.
-- Local PC is Windows; use the built-in `ssh` / `scp` (PowerShell).
+- Local PC is Windows; use the built-in `ssh` / `scp` from **PowerShell**. Git Bash has its own ssh,
+  which fails here with "Host key verification failed".
 - Remote project dir: `~/mplc_rl` (this project only). `~/myproject` belongs to something else: never touch it.
   `~/mplc_rl` holds the uploaded code, `data/`, its own `.venv` (created by the job script), `outputs/`
   and the `slurm-<jobid>.out` files.
@@ -37,9 +38,18 @@ for each step, then report results.
 - `sacct -j <id> --format=JobID,State,ExitCode,Elapsed` — final state after finishing
 - `scancel <id>` — cancel
 
+## GPU and PyTorch
+- Nodes have an NVIDIA GeForce RTX 2080 Ti (11 GB), driver 550 = CUDA 12.4 at most.
+- PyTorch must be a CUDA 12.4 build (`torch==2.6.0` from `https://download.pytorch.org/whl/cu124`).
+  The newest PyTorch from PyPI needs a newer driver and silently falls back to the CPU (job 287 ran
+  on the CPU this way and was cancelled).
+- Job scripts run with `--device cuda`, so a missing GPU fails at once instead of running on the CPU.
+- The 2080 Ti is ~30x slower in double precision, so runs use `--single` (complex64).
+
 ## Job scripts
-- `stage_a.sbatch`: the Stage A grid (WFM and GA). It creates `.venv` if missing, installs
-  `requirements.txt` (quick when already installed), then runs `run_comparison.py` with any extra arguments.
+- `stage_a.sbatch`: the Stage A grid (WFM and GA). It prints the GPU into `slurm-<jobid>.out`, creates
+  `.venv` if missing, installs the CUDA 12.4 PyTorch and `requirements.txt` (quick when already
+  installed), then runs `run_comparison.py --device cuda --single` with any extra arguments.
 - Results: `outputs/stage_a/<date_time>_job<jobid>/` with `run.log`, the `.pt` files and the figures.
   The folder name contains the job ID, so `jobs.log` is enough to find it.
 
