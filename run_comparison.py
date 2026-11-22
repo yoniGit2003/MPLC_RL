@@ -78,8 +78,8 @@ def git_commit() -> str:
         return ""
 
 
-def run_folder(root: Path) -> Path:
-    name = f"{RUN_NAME}_{datetime.now().strftime('%Y-%m-%d_%H%M')}"
+def run_folder(root: Path, run_name: str = RUN_NAME) -> Path:
+    name = f"{run_name}_{datetime.now().strftime('%Y-%m-%d_%H%M')}"
     if os.environ.get("SLURM_JOB_ID"):
         name += f"_job{os.environ['SLURM_JOB_ID']}"
     folder = root / name

@@ -3,6 +3,7 @@
 Task: map N orthogonal speckle patterns onto N separated Gaussian spots.
   1. Data: `ensure_data` / `load_speckle_sorter` get the pre-generated speckles, target
      Gaussians and channel masks and pad them to the simulation grid (`SorterTask`).
+     `make_instance` builds new problems of the same size from them (random unitary mixing).
   2. Metrics: `sorter_metrics` / `evaluate_padded` score a set of phase masks.
   3. Trace: `History` records the metrics during a design run so GA and WFM can be compared.
 
@@ -91,6 +92,28 @@ def _pad_to(x: torch.Tensor, n_px: int) -> torch.Tensor:
         raise ValueError(f"n_px={n_px} is smaller than the stored bases ({x.shape[-1]} px)")
     before, after = extra // 2, extra - extra // 2
     return torch.nn.functional.pad(x, (before, after, before, after))
+
+
+def random_unitary(n: int, seed: int) -> torch.Tensor:
+    """A random n x n unitary matrix, fully determined by `seed`."""
+    generator = torch.Generator().manual_seed(seed)
+    gaussian = torch.randn(n, n, dtype=torch.complex128, generator=generator)
+    q, r = torch.linalg.qr(gaussian)
+    # QR leaves a phase ambiguity per column; fixing it makes q uniformly ("Haar") random.
+    return q * (r.diagonal() / r.diagonal().abs())
+
+
+def make_instance(task: SorterTask, seed: int) -> SorterTask:
+    """A new sorting problem of the same size and difficulty, built from `task`.
+
+    Each new input mode is a random combination of the original modes, using a random
+    unitary matrix. A unitary mix of orthonormal modes is again orthonormal, and a random
+    mix of speckles is again speckle. The targets and channels stay the same, so the only
+    thing that changes is which input pattern has to go to which spot.
+    """
+    unitary = random_unitary(task.n_modes, seed).to(device=task.inputs.device)
+    mixed = torch.einsum("kn,nyx->kyx", unitary.to(task.inputs.dtype), task.inputs)
+    return SorterTask(inputs=mixed, targets=task.targets, channels=task.channels)
 
 
 def load_speckle_sorter(

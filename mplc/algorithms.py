@@ -40,6 +40,7 @@ sweep (P-1 to 0), each mask using the freshly updated masks around it.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import torch
@@ -80,8 +81,13 @@ def run_ga(
     task: SorterTask,
     cfg: GAConfig,
     masks: torch.Tensor | None = None,
+    on_eval: Callable[[int, torch.Tensor], None] | None = None,
 ) -> tuple[torch.Tensor, History]:
-    """Design the masks. Starts from all-zero phases unless `masks` is given."""
+    """Design the masks. Starts from all-zero phases unless `masks` is given.
+
+    `on_eval(iteration, masks)`, if given, is called after every metrics evaluation (every
+    `cfg.eval_every` iterations). It only observes: the design itself is unchanged.
+    """
     masks = mplc.zero_masks() if masks is None else masks.clone()
     n_planes = mplc.n_planes
     history = History()
@@ -114,6 +120,8 @@ def run_ga(
             with mplc.uncounted():
                 metrics = sorter_metrics(mplc.to_output_plane(fields[-1], masks[-1]), task)
             history.record(it, mplc.propagations - cost_start, metrics)
+            if on_eval is not None:
+                on_eval(it, masks)
 
             if cfg.early_stop and it > cfg.iterations / 3 and len(history.crosstalk) > 1:
                 if history.crosstalk[-2] - history.crosstalk[-1] < cfg.early_stop_delta:
