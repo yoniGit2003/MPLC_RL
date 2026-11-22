@@ -47,17 +47,21 @@ Work happens on two PCs, with the folder in OneDrive. See "Working across two PC
 - **Risks:** reward hacking (audit on held-out instances), RL sample cost (reduced 350x350 grids for training), baseline non-reproducibility (Stage A gate).
 
 ## Current status (UPDATE THIS at the end of each work session)
-- Last updated: 2026-11-20 (evening, after Stage A run)
+- Last updated: 2026-11-22 (after reviewing the Stage A results and launching the GA instance-variation run)
 - Stage A has run on the cluster (job 289, 36/36 designs, 1h14m, results in `outputs/wfm_vs_ga_sorter/` (renamed by the user from `wfm_vs_ga_sorter_2026-11-20_1653_job289`); only its `run.log` and figures are in git, the `.pt` files with the masks are local and in OneDrive).
   - N=55, M=5: GA crosstalk 2.09% (paper ~2%, matches), WFM 13.3% (paper ~18%, 26% lower, outside the +-20% gate); WFM/GA ratio 6.4x vs ~9x. M=3 curves and all trends match the paper. 5 planes beat 3 planes for both methods.
-  - Open question: our own WFM implementation looks stronger than the paper's. Check it before the RL work.
-  - Padded evaluation (log numbers) is worse than the unpadded trace (GA N=55 M=5: 2.09% vs ~0.8%).
+  - WFM gap: accepted, not a blocker. Our WFM is stronger than the paper's at M=5; the paper's WFM has a smoothing parameter `b` (lowers performance) that ours lacks, and we ran one seed. WFM is only a reference; RL is measured against GA.
+  - Padded evaluation (all `[results]` numbers) is worse than the unpadded trace (GA N=55 M=5: 2.09% vs ~0.8%): GA designs on the periodic FFT grid, so some light wraps around.
   - GA is a faithful port of the authors' notebook. WFM is our own implementation (it isn't in their repo).
   - The run: WFM and GA for N in {3,6,10,15,21,28,36,45,55} x M in {3,5}, 700 px, up to 1000 iterations (GA stops early), single precision (complex64) on the cluster GPU. One cluster job (`wfm_vs_ga_sorter.sbatch`), no smoke jobs.
   - Job 287 ran on the CPU by mistake (PyTorch too new for the driver) and was cancelled after 4 designs; its folder `2026-11-20_1602_job287` on the cluster is not the real run.
 - Data: `data/Speckle_sorter_bases.mat` (158 MB, gitignored) comes from the authors' repo. It is downloaded automatically on first use (`ensure_data` in `mplc/sorter.py`); the authors' repo has no license, so never publish it.
 - Both PCs can reach the cluster (own SSH key each, TAU VPN required).
-- Next: decide whether the WFM gap matters (see open question), then continue Stage A step 3 (traces over seeds) once seeds exist.
+- Decisions:
+  - The GA baseline is the authors' design as is (wrap-around allowed while designing). Every reported number is the padded score (`evaluate_padded`), and the RL reward must use the padded score too, so the agent cannot be rewarded for wrap-around.
+  - An "instance" is one set of 55 input speckle modes. The authors' file holds exactly one set (all 36 Stage A designs used it), so spread between instances was never measured. `make_instance` makes new instances by mixing the modes with a random unitary (seed 0 = the original set). Seeds 1-10 are the development set (choose T_max, noise level); the final evaluation must use other seeds.
+- Stage A step 3 in progress: job 299 (`ga_instance_variation`) runs GA, N=55 M=5, 11 instances, 2000 iterations, no early stop, padded score every 100 iterations. Look it up in `jobs.log`. First job 298 failed on srvr-1 (broken GPU driver, see `CLUSTER.md`). Read the results with `analyse_instance_variation.py`.
+- Next: read the job 299 results and decide from them: is the generator valid (mixed instances about as hard as the original), how big is the instance-to-instance spread, where does GA stall (sets T_max), does the padded score keep improving. Then Stage B1 (the environment). Not yet done: the 28x28 circuit anchor (Stage A step 2), and GA behaviour on the small, cheap grids RL will train on (note the stored bases are 400x400 px, so a 350 px grid needs resampling).
 
 ## Code layout
 - `mplc/optics.py`: SystemConfig, angular-spectrum propagation, and the `MPLC` class (forward/backward passes, Fourier lens to the output plane). It counts "propagations" (all modes across one gap or the lens), the compute unit for comparing methods (later also GA+RL).
@@ -65,12 +69,15 @@ Work happens on two PCs, with the folder in OneDrive. See "Working across two PC
   - Data: `ensure_data` downloads the speckle bases into `data/` if missing; `load_speckle_sorter` loads them into a `SorterTask`.
   - Metrics: crosstalk, efficiency and localised fidelity. `evaluate_padded` is the final evaluation without FFT wrap-around.
   - `History`: the optimisation trace.
-- `mplc/algorithms.py`: the two design methods, gradient ascent (`run_ga`, `GAConfig`) and wavefront matching (`run_wfm`, `WFMConfig`).
+  - `make_instance(task, seed)`: a new problem of the same size, from a random unitary mix of the input modes (`random_unitary`).
+- `mplc/algorithms.py`: the two design methods, gradient ascent (`run_ga`, `GAConfig`) and wavefront matching (`run_wfm`, `WFMConfig`). `run_ga` takes an optional observe-only `on_eval` callback (used for padded checkpoints).
 - `run_comparison.py`: runs both methods over a grid of N and M and writes `outputs/wfm_vs_ga_sorter_<date_time>[_job<id>]/` (one folder holds the log, `.pt` files and figures).
   - `run.log`: every number, with a fixed structure written only by code: [run], [definitions], [system], configs, [results] (one row per design, columns ready for GA+RL rows later), [per_mode] and [trace ...] for the largest design, [files]. It contains our results only, never the paper's. Nothing is printed to the console.
   - One `.pt` per design (plain dicts, `torch.load(weights_only=True)`).
 - `make_figures.py`: builds `crosstalk_vs_modes.png`, `mode_gallery.png`, `crosstalk_matrix.png`, `convergence.png` from a run folder. The paper's Fig. 2 crosstalk values (read by eye, approximate) live only here.
 - `wfm_vs_ga_sorter.sbatch`: the Slurm job for that grid (see `CLUSTER.md`).
+- `ga_instance_variation.py` (+ `.sbatch`): GA on several instances (original + unitary-mixed), early stop off, unpadded trace plus padded checkpoints; writes `outputs/ga_instance_variation_<date_time>[_job<id>]/` (`run.log`, `instance<k>.pt`, `crosstalk_traces.png`).
+- `analyse_instance_variation.py <run folder>`: reads that folder and writes `analysis.log` (validity, spread, stall points, padded vs unpadded) and `stall_analysis.png`.
 - Known notebook-vs-paper differences:
   - The notebook defaults to 3 planes, while the paper anchor uses 5.
   - The notebook updates masks one at a time (sequential), not all at once.
@@ -86,6 +93,7 @@ Work happens on two PCs, with the folder in OneDrive. See "Working across two PC
 - At the start of a session, run `git pull`. At the end, commit and push. Never leave work uncommitted when switching PCs.
 - Keep large outputs (checkpoints, logs, datasets) out of git and out of OneDrive sync churn. Put them in `.gitignore`d folders.
 - Claude's own memory is per-PC. Anything Claude must know on both machines belongs in this file or in the repo, not in memory.
+- Never run project computations locally by default (the laptop has a GPU, but we do not use it). Real runs go to the cluster. A CPU-only PyTorch environment exists only for tiny tests of the code before submitting and for reading results: create it outside OneDrive, e.g. `py -3.12 -m venv C:\Users\yonic\venvs\mplc_cpu`, then `python -m pip install --use-feature=truststore "torch==2.6.0" -r requirements.txt` (the TAU VPN breaks Python's certificate check; `truststore` makes pip use Windows' certificates, and needs the `truststore` wheel installed first, downloaded with `Invoke-WebRequest`). Run scripts from the project root with `PYTHONPATH` set to it.
 
 ## Running on the GPU cluster
 - All technical how-to for the university cluster (SSH, Slurm, upload/submit/poll/download loop) lives in `CLUSTER.md`. Read it before any "run X on the cluster" request and follow it, without asking at each step.

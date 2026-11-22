@@ -39,7 +39,8 @@ for each step, then report results.
 - `scancel <id>` — cancel
 
 ## GPU and PyTorch
-- Nodes have an NVIDIA GeForce RTX 2080 Ti (11 GB), driver 550 = CUDA 12.4 at most.
+- The 2080 Ti nodes (11 GB, driver 550 = CUDA 12.4 at most) are srvr-2 and srvr-3; check `sinfo -N -o '%N %t %G'`.
+- As of 2026-11-22: srvr-3 was down, and **srvr-1 (an RTX 5000 Ada) has a broken GPU driver** (`nvidia-smi`: "Driver/library version mismatch", kernel module 595.71.05 vs library 595.84; only an admin can fix it, by a reboot). A job landing there dies in seconds (job 298), so `ga_instance_variation.sbatch` has `#SBATCH --exclude=srvr-1`. That leaves only srvr-2, shared with other users, so jobs can wait a long time `PENDING (Resources)`. See who holds it with `squeue -p fullservers -o '%i %u %T %M %R'`. Re-check srvr-1 with a short `srun -w srvr-1 --gres=gpu:1 -t 2 nvidia-smi -L` before dropping the exclude.
 - PyTorch must be a CUDA 12.4 build (`torch==2.6.0` from `https://download.pytorch.org/whl/cu124`).
   The newest PyTorch from PyPI needs a newer driver and silently falls back to the CPU (job 287 ran
   on the CPU this way and was cancelled).
@@ -52,6 +53,13 @@ for each step, then report results.
   installed), then runs `run_comparison.py --device cuda --single` with any extra arguments.
 - Results: `outputs/wfm_vs_ga_sorter_<date_time>_job<jobid>/` with `run.log`, the `.pt` files and the figures.
   The folder name contains the job ID, so `jobs.log` is enough to find it.
+- `ga_instance_variation.sbatch`: same setup (venv, CUDA 12.4 PyTorch, `--device cuda --single`), plus a line that
+  prints `torch ... cuda available: ...` into `slurm-<jobid>.out`; runs `ga_instance_variation.py`.
+  Results: `outputs/ga_instance_variation_<date_time>_job<jobid>/`. Upload `ga_instance_variation.py` and the `.sbatch`
+  together with the usual files (`scp -r mplc run_comparison.py make_figures.py ga_instance_variation.py requirements.txt <script>.sbatch`;
+  `ga_instance_variation.py` imports helpers from `run_comparison.py`).
+- Check a running job is on the GPU: `slurm-<jobid>.out` shows `cuda available: True` and the `device` line of `run.log` names the GPU.
+- Windows line endings break the `.sbatch` on the cluster; run `sed -i 's/\r$//' <script>.sbatch` there after uploading.
 
 ## The workflow (VPN on; run from the local project root)
 Let `H = eprojuser005@132.66.53.160`.
