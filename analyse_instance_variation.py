@@ -3,7 +3,7 @@ instance-to-instance noise, where does GA stall, and does the padded score keep 
 
 Reads instance*.pt from the folder and writes analysis.log and stall_analysis.png next to them.
 Runs on any PC (CPU is fine, it only reads results):
-    python analyse_instance_variation.py outputs/ga_instance_variation_<date_time>_job<id>
+    python analyse_instance_variation.py outputs/ga_instance_variation
 
 Definitions (c = crosstalk, c_final = its value at the last iteration):
   remaining gain at iteration t  =  c(t) / c_final - 1       (how much better it still got after t)
