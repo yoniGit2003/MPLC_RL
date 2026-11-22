@@ -6,6 +6,8 @@
 #SBATCH --job-name=ga_instance_variation
 #SBATCH --partition=fullservers
 #SBATCH --gres=gpu:1
+# srvr-1 has a broken GPU driver (nvidia-smi: "Driver/library version mismatch"); job 298 died there.
+#SBATCH --exclude=srvr-1
 #SBATCH --mem=16G
 #SBATCH -c4
 #SBATCH --time=06:00:00
