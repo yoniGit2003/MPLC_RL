@@ -22,6 +22,39 @@ Work happens on two PCs, with the folder in OneDrive. See "Working across two PC
   - **Training:** PPO with a small MLP policy (~1e5 params). SAC is the fallback. Curriculum: d 25->55, M 3-5.
   - **Simulator:** differentiable PyTorch angular-spectrum propagation on GPU. GA inner steps and RL rollouts share one code path.
 
+## What RL could improve (the claims we test)
+Final crosstalk is only one of them. The plan (`context/main.pdf`, sections 1.3 and 2.3) names four weaknesses of GA: static hand-tuned hyperparameters, local greedy dynamics (plateaus, poor basins), uniform treatment of modes, and no learning across problem instances. Each improvement below says what RL would change, through which action, how it is measured, and what Stage A has shown so far. All comparisons are at equal forward/backward-pass budget against a tuned vanilla GA, on the padded score.
+
+1. **Better final quality** (lower C_r on sorters, higher f_M on circuits).
+   - Via: kicks out of bad basins, learned annealing, focus knob.
+   - Measured by: C1 (>=25% lower C_r on T1-T3).
+   - Stage A so far: on T1 (d=55, M=5) all 11 instances end at the same padded C_r (~2.04%, spread ~1%), so we do not yet know whether a better optimum exists. Open: the headroom check (see Next).
+2. **Faster convergence at equal quality** (fewer iterations or propagations to the same C_r).
+   - Via: step-size multiplier, annealing.
+   - Measured by: C3 (>=40% fewer iterations to threshold; stands as a separate result if final quality is only matched), using t(C_r <= 0.05) and iterations to GA's final quality.
+   - Stage A so far: GA is within 1% of its final padded value at ~iteration 1300; at iteration 500 it is still ~6% above it. That tail is the room for this claim. A simple step-size schedule might give some of it, which is why the heuristic controller (C2) matters.
+3. **Learned trade-off between fidelity, crosstalk and efficiency** (state-dependent schedule of alpha, beta, gamma instead of per-task manual tuning; the original work needed beta raised to 2.6 for the circuit).
+   - Via: objective re-weighting.
+   - Measured by: mean efficiency, f_M, C_r together (the trade-off curve), not one number.
+   - Stage A so far: GA at N=55, M=5 has efficiency only ~13%, so this axis has room.
+4. **Adaptive per-mode weighting** (no mode left behind).
+   - Via: focus knob kappa, w_n ∝ (1-f_n)^kappa; generalises the manual re-weighting used in the original work.
+   - Measured by: worst-mode fidelity (secondary metric) and the spread across modes.
+   - Stage A so far: GA already equalises efficiency with a fixed rule; its worst mode is ~2.4-2.6% vs a 2.04% mean.
+5. **Escape from stagnation.**
+   - Via: perturbation trigger (smoothed random kick on the worst-gradient plane, partial WFM sweep, revert to best-so-far), triggered by plateau indicators such as sign agreement between iterations.
+   - Measured by: C_r on runs that stall.
+   - Stage A so far: no plateaus or trapped runs on T1; it may matter more on the circuit and OAM tasks, or at other d and M.
+6. **Amortisation and transfer** (one policy trained per task family, then every new design in that family gets the gain with no tuning and negligible overhead, ~60 network evaluations per design; this is a goal of its own, separate from improving a single run).
+   - Via: the whole policy, trained on random instances of a family.
+   - Measured by: C4 (on held-out d in {40, 70} and M in {3, 4}, zero-shot keeps >=70% of the in-distribution gain). Also: does the best GA hyperparameter set differ between setups? If it is the same everywhere, there is little to amortise.
+   - Stage A so far: not tested. Our instance generator only varies the problem at one size (d=55), and d=70 needs new speckle bases (the file has 55 modes).
+7. **Robustness** of the gain to hardware imperfections.
+   - Measured by: C5 (+-1 px mask misalignment, 8-bit phase quantisation), reported as a stress test.
+8. **Understanding, whatever the headline result** (the ablations are results too).
+   - Ablations by action group (step-size only / weights only / kicks only / full) show which kind of decision helps; C2 (RL-GA >= hand-written heuristic controller) shows whether learning is necessary at all.
+   - A manuscript is planned if C1 or C3 holds.
+
 ## Work plan (from context/main.pdf)
 - **Stage A: baseline reproduction. This gates all RL work.**
   1. Differentiable MPLC simulator (exact base-paper config).
@@ -66,7 +99,7 @@ Work happens on two PCs, with the folder in OneDrive. See "Working across two PC
   - By the padded score GA is within 1% of its final value at ~iteration 1300 (remaining gain 5.8% after 500, 1.6% after 1000, 0.5% after 1500). So T_max = 1500 (the plan's value) is right.
   - Wrap-around confirmed: padded/unpadded crosstalk rises from 1.57 (iteration 100) to 2.79 (iteration 2000), so the late unpadded gains are partly not real. The RL reward must use the padded score.
   - Caveat: the mixed instances are nearly interchangeable (all share the same 55-dim mode space), a weak test of generalisation to different problems.
-- Next: (1) a cheap headroom check before building the environment: does changing GA's hyperparameters (step size, beta, warm-up) on the development seeds 1-10 give a clearly better result than 2.04%? If nothing moves it, the case for a controller is weaker. (2) Then Stage B1 (the environment). Not yet done: the 28x28 circuit anchor (Stage A step 2), and GA behaviour on the small, cheap grids RL will train on (the stored bases are 400x400 px, so a 350 px grid needs resampling; d=70 cannot be made from the 55-mode file).
+- Next: (1) a cheap headroom check before building the environment: change GA's hyperparameters (step size, beta, warm-up) on the development seeds 1-10 and measure several things, not only final crosstalk: final padded C_r, iterations to a target C_r, efficiency, worst-mode C_r, and whether the best hyperparameters differ between setups (d, M), which is what amortisation needs (see "What RL could improve"). Only if none of these moves is the case for a controller weak. (2) Then Stage B1 (the environment). Not yet done: the 28x28 circuit anchor (Stage A step 2), and GA behaviour on the small, cheap grids RL will train on (the stored bases are 400x400 px, so a 350 px grid needs resampling; d=70 cannot be made from the 55-mode file).
 
 ## Code layout
 - `mplc/optics.py`: SystemConfig, angular-spectrum propagation, and the `MPLC` class (forward/backward passes, Fourier lens to the output plane). It counts "propagations" (all modes across one gap or the lens), the compute unit for comparing methods (later also GA+RL).
