@@ -77,6 +77,11 @@ Let `H = eprojuser005@132.66.53.160`.
 2. Check what is available: `sinfo -N -o '%N %t %G'` (node states and GPUs) and
    `squeue -p fullservers -o '%i %u %T %M %l %R'` (who is using or waiting for the GPUs). Tell the user in one
    line if no GPU node is up or all are busy, then submit anyway (Slurm queues the job).
+   **The user prefers the strongest free GPU:** if srvr-1 (RTX 5000 Ada, 32 GB) is idle, submit with
+   `--nodelist=srvr-1`; otherwise let Slurm choose. Since srvr-1 once had a broken driver, check it first with a
+   2-minute test that runs PyTorch on it (an `srun -w srvr-1 --gres=gpu:1 -t 2` that prints
+   `torch.cuda.is_available()` and does one FFT; send it as a script file, PowerShell quoting breaks inline Python).
+   Worked on 2026-11-25 (driver 595.99, job 1350).
 3. Submit, passing the local commit (the cluster copy has no git). Commit local changes first, so the
    commit really matches the uploaded code:
    `ssh -o BatchMode=yes H "cd mplc_rl && sed -i 's/\r$//' cluster_job.sbatch && sbatch --job-name=<script name> --time=<limit> --export=ALL,GIT_COMMIT=<git rev-parse --short HEAD> cluster_job.sbatch <script>.py [arguments]"`
