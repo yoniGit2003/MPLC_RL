@@ -28,11 +28,11 @@ Final crosstalk is only one of them. The plan (`context/main.pdf`, sections 1.3 
 1. **Better final quality** (lower C_r on sorters, higher f_M on circuits).
    - Via: kicks out of bad basins, learned annealing, focus knob.
    - Measured by: C1 (>=25% lower C_r on T1-T3).
-   - Stage A so far: on T1 (d=55, M=5) all 11 instances end at the same padded C_r (~2.04%, spread ~1%), so we do not yet know whether a better optimum exists. The controllers in Stage B will show it.
+   - Stage A so far: on T1 (d=55, M=5) all 11 instances end at the same padded C_r (~2.04%, spread ~1%), so we do not yet know whether a better optimum exists. The RL agent in Stage B will show it.
 2. **Faster convergence at equal quality** (fewer iterations or propagations to the same C_r).
    - Via: step-size multiplier, annealing.
    - Measured by: C3 (>=40% fewer iterations to threshold; stands as a separate result if final quality is only matched), using t(C_r <= 0.05) and iterations to GA's final quality.
-   - Stage A so far: GA is within 1% of its final padded value at ~iteration 1300; at iteration 500 it is still ~6% above it. That tail is the room for this claim. A simple step-size schedule might give some of it, which is why the heuristic controller (C2) matters.
+   - Stage A so far: GA is within 1% of its final padded value at ~iteration 1300; at iteration 500 it is still ~6% above it. That tail is the room for this claim.
 3. **Learned trade-off between fidelity, crosstalk and efficiency** (state-dependent schedule of alpha, beta, gamma instead of per-task manual tuning; the original work needed beta raised to 2.6 for the circuit).
    - Via: objective re-weighting.
    - Measured by: mean efficiency, f_M, C_r together (the trade-off curve), not one number.
@@ -48,11 +48,11 @@ Final crosstalk is only one of them. The plan (`context/main.pdf`, sections 1.3 
 6. **Amortisation and transfer** (one policy trained per task family, then every new design in that family gets the gain with no tuning and negligible overhead, ~60 network evaluations per design; this is a goal of its own, separate from improving a single run).
    - Via: the whole policy, trained on random instances of a family.
    - Measured by: C4 (on held-out d in {40, 70} and M in {3, 4}, zero-shot keeps >=70% of the in-distribution gain). Also: does the best GA hyperparameter set differ between setups? If it is the same everywhere, there is little to amortise.
-   - Stage A so far: not tested. Our instance generator only varies the problem at one size (d=55), and d=70 needs new speckle bases (the file has 55 modes).
+   - Stage A so far: not tested. Our instance generator only varies the problem at one size (d=55); the 78-mode dataset now allows d up to 78 (so d=70).
 7. **Robustness** of the gain to hardware imperfections.
    - Measured by: C5 (+-1 px mask misalignment, 8-bit phase quantisation), reported as a stress test.
 8. **Understanding, whatever the headline result** (the ablations are results too).
-   - Ablations by action group (step-size only / weights only / kicks only / full) show which kind of decision helps; C2 (RL-GA >= hand-written heuristic controller) shows whether learning is necessary at all.
+   - Ablations by action group (step-size only / weights only / kicks only / full) show which kind of decision helps (done on the trained agent).
    - A manuscript is planned if C1 or C3 holds.
 
 ## Work plan (from context/main.pdf)
@@ -62,8 +62,7 @@ Final crosstalk is only one of them. The plan (`context/main.pdf`, sections 1.3 
   3. Log optimisation traces (20 seeds per task) to characterise stagnation and fix T_max.
 - **Stage B: RL controller.**
   1. Gym-style env wrapping the GA loop. Scripted constant actions must recover vanilla GA exactly.
-  2. Hand-designed heuristic controller (rule-based annealing plus kick-on-plateau) as an intermediate baseline.
-  3. Train PPO per task family, with ablations by action group (step-size only / weights only / kicks only / full).
+  2. Train PPO per task family, with ablations by action group (step-size only / weights only / kicks only / full).
 - **Stage C: evaluation.**
   - Tasks: T1 random speckle sorter (d=55, M=5); T2 random 28x28 circuit (M=5, phase-fixed objective); T3 OAM sorter (d=31, M=3); T4 generalisation to held-out d in {40, 70} and M in {3, 4}.
   - Metrics:
@@ -73,7 +72,7 @@ Final crosstalk is only one of them. The plan (`context/main.pdf`, sections 1.3 
   - Stats: N_s=30 seeds, paired design, median and IQR, Wilcoxon signed-rank at p<0.01 with Holm correction.
   - Success criteria:
     - C1: >=25% C_r reduction vs tuned GA on T1-T3.
-    - C2: RL-GA >= heuristic controller.
+    - (C2, RL-GA vs a hand-written heuristic controller, was dropped on 2026-11-25; the numbering is kept to match main.pdf.)
     - C3: >=40% faster to equal quality (alternative to C1).
     - C4: zero-shot keeps >=70% of the in-distribution gain.
     - C5: the gain survives hardware imperfections (±1 px misalignment, 8-bit phase quantisation).
@@ -88,7 +87,9 @@ Final crosstalk is only one of them. The plan (`context/main.pdf`, sections 1.3 
   - GA is a faithful port of the authors' notebook. WFM is our own implementation (it isn't in their repo).
   - The run: WFM and GA for N in {3,6,10,15,21,28,36,45,55} x M in {3,5}, 700 px, up to 1000 iterations (GA stops early), single precision (complex64) on the cluster GPU. One cluster job (then `wfm_vs_ga_sorter.sbatch`, now `cluster_job.sbatch wfm_vs_ga_sorter.py`), no smoke jobs.
   - Job 287 ran on the CPU by mistake (PyTorch too new for the driver) and was cancelled after 4 designs; its folder `2026-11-20_1602_job287` on the cluster is not the real run.
-- Data: `data/Speckle_sorter_bases.mat` (158 MB, gitignored) comes from the authors' repo. It is downloaded automatically on first use (`ensure_data` in `mplc/sorter.py`); the authors' repo has no license, so never publish it.
+- Data (from 2026-11-25): `data/Total_speckle_sorter_bases.mat` (212 MB, gitignored), 78 orthonormal speckle modes = the authors' 55 (modes 1-55, bit for bit their file) + our 23 (modes 56-78), with 78 target spots and channels (their triangle extended by rows 11 and 12), in the authors' format. Every script uses it; a problem with N modes takes the first N, so the basic problem (55 modes, 5 planes) is exactly the authors' and all earlier results stay valid. It is built from `data/Speckle_sorter_bases.mat` (the authors' file, 158 MB, gitignored, downloaded automatically) by `mplc/speckle.py`, automatically on first use (`ensure_data` in `mplc/sorter.py`). Neither file may be published (the authors' repo has no license).
+  - How the 23 were made: the authors' speckles are computed (not measured) random mixtures of step-index fibre modes, made orthogonal by Gram-Schmidt (paper, sorting section). A step-index fibre with a 100 px core radius guiding exactly 78 modes (V = 17.5) holds 99.7% of the authors' 55; our 23 are the 23 directions of that fibre's mode space outside the authors' span (each fully outside it; the next candidate direction is only 0.18), mixed by a random unitary (seed 0).
+  - Checks: all 78 orthonormal (ours vs theirs ~1e-16, ours vs ours ~1e-14; theirs keep their own ~4e-5), fully developed speckle like theirs (contrast 1.01 vs 0.98), ours a bit larger (rms radius 74-83 px vs 63-76) and finer, as higher-order modes are. Spots: unit power, 112-pixel channels, no overlap, nearest spot 45 px from the 400 px edge. Tiny CPU runs of `wfm_vs_ga_sorter.py`, `ga_instance_variation.py` and `rl.check_env` give identical logs before and after the switch.
 - Both PCs can reach the cluster (own SSH key each, TAU VPN required).
 - Decisions:
   - The GA baseline is the authors' design as is (wrap-around allowed while designing). Every reported number is the padded score (`evaluate_padded`), and the RL reward must use the padded score too, so the agent cannot be rewarded for wrap-around.
@@ -100,20 +101,21 @@ Final crosstalk is only one of them. The plan (`context/main.pdf`, sections 1.3 
   - Wrap-around confirmed: padded/unpadded crosstalk rises from 1.57 (iteration 100) to 2.79 (iteration 2000), so the late unpadded gains are partly not real. The RL reward must use the padded score.
   - Caveat: the mixed instances are nearly interchangeable (all share the same 55-dim mode space), a weak test of generalisation to different problems.
 - 2026-11-25: code cleanup before Stage B (no numbers changed; checked by re-running both experiment scripts on a tiny CPU case and diffing the logs): shared log helpers moved to `mplc/run_log.py`, `run_comparison.py` renamed `wfm_vs_ga_sorter.py`, the two job files replaced by one `cluster_job.sbatch`, and no node is excluded any more (check availability before each submission, see `CLUSTER.md`).
-- Decision (2026-11-25): go straight to Stage B, following the plan. No separate check of GA's settings first; the hand-written controller (B2) and the ablations (B3) answer which settings matter.
+- Decision (2026-11-25): go straight to Stage B, following the plan. No separate check of GA's settings first; the RL agent and its ablations answer which settings matter.
 - Decision (2026-11-25): `mplc/algorithms.py` is the authors' WFM and GA and is never edited again. The controllable GA is a copy, `mplc/ga_stepper.py`; `rl/check_env.py` proves the two agree.
 - Stage B1 done (2026-11-25): `mplc/ga_stepper.py` (GA that runs in chunks and keeps its state) and `rl/env.py` (reset/step environment, Action, observation, reward). Acceptance check `python -m rl.check_env` passes on the laptop CPU in ~1.5 min: with Action() every step, masks, crosstalk trace and design cost are identical to `run_ga`; every action kind runs.
   - Choices made in B1 that the plan left open (revisit if needed): only beta and gamma are knobs (alpha = 1, since the sign update only sees ratios); step changes multiply (per decision in [0.5, 2], total in [1/32, 32]); focus k weights modes by crosstalk_n ** k (None = the authors' efficiency equalisation); the kick hits the plane with the smallest gradient (rms 0.5 rad, ~10 px features); "wfm_sweep" = one WFM iteration from the current masks; reward in percentage points of padded crosstalk; the padded measurement after each chunk is not design cost but is counted in `padded_evaluations` (how to charge it in the equal-budget comparison is open for Stage C).
-- Stage B2 written (2026-11-25), not yet run on the cluster: `rl/heuristic.py` (hand-written controller: after 3 chunks in a row with < 1% relative crosstalk drop, halve the step, down to 1/8; once at 1/8, kick instead; a kick whose next chunk ends worse than the best so far is undone with revert_to_best) and `ga_vs_heuristic.py` (plain GA vs the heuristic through the same environment, development seeds 1-5, N=55, M=5, 1500 iterations). Tiny CPU test: the script runs end to end; the rules were checked with made-up readings (they never fire in a 200-iteration run because progress stays above 1% per chunk).
-- Next: run `ga_vs_heuristic.py` on the cluster (~2.5 h estimated: 10 episodes x ~13 min), then compare: final padded crosstalk, iterations to plain GA's final crosstalk, efficiency, worst mode. Then Stage B3 (PPO). Not yet done: the 28x28 circuit anchor (Stage A step 2), and GA behaviour on the small, cheap grids RL will train on (the stored bases are 400x400 px, so a 350 px grid needs resampling; d=70 cannot be made from the 55-mode file).
+- Decision (2026-11-25): no hand-written controller and no separate pre-checks of which actions help. We use the plain-GA baseline (Stage A) to form assumptions about what can be improved, and let the RL agent find out what works; ablations by action group are done on the trained agent. A heuristic controller was written and partly run (7/10 episodes, plain GA was as good or better), then deleted at the user's request.
+- Next: Stage B3, PPO training. Not yet done: the 28x28 circuit anchor (Stage A step 2), and GA behaviour on the small, cheap grids RL will train on (the stored bases are 400x400 px, so a 350 px grid needs resampled or regenerated modes). d=70 is now possible (up to 78 modes); the 78-mode file is not yet on the cluster.
 
 ## Code layout
 - `mplc/optics.py`: SystemConfig, angular-spectrum propagation, and the `MPLC` class (forward/backward passes, Fourier lens to the output plane). It counts "propagations" (all modes across one gap or the lens), the compute unit for comparing methods (later also GA+RL).
 - `mplc/sorter.py`: the sorter task and how it is scored.
-  - Data: `ensure_data` downloads the speckle bases into `data/` if missing; `load_speckle_sorter` loads them into a `SorterTask`.
+  - Data: `ensure_data` builds the 78-mode dataset in `data/` if missing (downloading the authors' file first if needed); `load_speckle_sorter` loads its first N modes into a `SorterTask`.
   - `make_instance(task, seed)`: a new problem of the same size, from a random unitary mix of the input modes (`random_unitary`).
   - Metrics: crosstalk, efficiency and localised fidelity. `evaluate_padded` is the evaluation without FFT wrap-around (it reuses one larger simulator per setup).
   - `History`: the optimisation trace.
+- `mplc/speckle.py`: step-index fibre (LP) modes, our 23 extra speckle modes and spots, and `build_total_dataset` (NumPy/SciPy, CPU, ~30 s). The fitted fibre is in `FIBRE_CORE_RADIUS_PX`, `FIBRE_V`.
 - `mplc/algorithms.py`: the authors' two design methods, gradient ascent (`run_ga`, `GAConfig`) and wavefront matching (`run_wfm`, `WFMConfig`). Frozen: never edit. `run_ga` takes an optional observe-only `on_eval` callback (used for padded checkpoints).
 - `mplc/ga_stepper.py`: a copy of the authors' GA that runs in chunks (`GAStepper.run(n)`), keeps its state between them, takes new `GASettings` (step scale, beta, gamma, mode focus) and interventions (`kick`, `set_masks`), and reports per-plane gradient size and sign agreement.
 - `mplc/run_log.py`: helpers shared by the experiment scripts (run folder, git commit, timestamps, GPU sync, the text tables of `run.log`).
@@ -128,9 +130,7 @@ Final crosstalk is only one of them. The plan (`context/main.pdf`, sections 1.3 
 - `rl/`: the RL layer, kept separate from the physics in `mplc/`.
   - `rl/env.py`: `MPLCEnv` (reset(task) / step(Action) -> observation, reward, done, info), `Action` (defaults = change nothing), `EnvConfig` (K=25, T_max=1500), `OBSERVATION_NAMES` (19 numbers, independent of grid size, N and M).
   - `rl/check_env.py`: the B1 acceptance check, `python -m rl.check_env` (tiny, CPU, prints PASS/FAIL).
-  - `rl/heuristic.py`: `HeuristicController` (B2), fixed rules: halve the step on a plateau, kick when the step is already small, undo a kick that made things worse. `act(env.observation_dict())` returns an `Action`.
   - Planned: PPO training (B3).
-- `ga_vs_heuristic.py`: plain GA vs the hand-written controller on the same problems through the environment; writes `outputs/ga_vs_heuristic_<date_time>[_job<id>]/` (`run.log` with [results], [summary] heuristic-vs-plain changes and a per-chunk [trace], `<controller>_seed<k>.pt`, `crosstalk_traces.png`).
 - Known notebook-vs-paper differences:
   - The notebook defaults to 3 planes, while the paper anchor uses 5.
   - The notebook updates masks one at a time (sequential), not all at once.

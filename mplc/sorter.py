@@ -1,8 +1,8 @@
 """The speckle mode-sorting task: what it is, how it is scored, and how a run is recorded.
 
 Task: map N orthogonal speckle patterns onto N separated Gaussian spots.
-  1. Data: `ensure_data` / `load_speckle_sorter` get the pre-generated speckles, target
-     Gaussians and channel masks and pad them to the simulation grid (`SorterTask`).
+  1. Data: `ensure_data` / `load_speckle_sorter` get the 78-mode dataset (the authors' 55 modes
+     + our 23, see speckle.py), take its first N modes and pad them to the simulation grid (`SorterTask`).
      `make_instance` then builds new problems of the same size from them (random unitary mixing).
   2. Metrics: `sorter_metrics` / `evaluate_padded` score a set of phase masks.
   3. Trace: `History` records the metrics during a design run so GA and WFM can be compared.
@@ -25,42 +25,53 @@ import torch
 from scipy.io import loadmat
 
 from .optics import MPLC, SystemConfig
+from .speckle import CHANNELS, INPUTS, TARGETS, TOTAL_MODES, build_total_dataset
 
 # ---------------------------------------------------------------- data
 
 BASES_SIZE = 400  # the stored bases are 400x400 px
-MAX_MODES = 55
+MAX_MODES = TOTAL_MODES  # 78
 
-# What the file is: Speckle_sorter_bases.mat (~158 MB) from the authors of the base paper
-# (Kupianskyi, Horsley, Phillips, arXiv:2209.11081). Variables used here:
-#   Fibre_speckle_basis  input speckle patterns chi_n   (55, 400, 400) complex
-#   Gaussian_basis       target Gaussian spots phi_n    (55, 400, 400) complex
-#   Gaussian_Masks       binary area of each channel    (55, 400, 400)
-# Where it comes from: https://github.com/structuredlightlab/gradient_ascent_phase_mask_design
-# The file is stored with Git LFS there, so the plain raw.githubusercontent.com URL only gives
+# The data we use: Total_speckle_sorter_bases.mat, 78 modes = the authors' 55 (modes 1-55,
+# unchanged) + our 23 (modes 56-78), built by mplc/speckle.py. Variables, as in the authors' file:
+#   Fibre_speckle_basis  input speckle patterns chi_n   (78, 400, 400) complex
+#   Gaussian_basis       target Gaussian spots phi_n    (78, 400, 400) real
+#   Gaussian_Masks       binary area of each channel    (78, 400, 400)
+# It is built from the authors' file, Speckle_sorter_bases.mat (~158 MB, 55 modes), from the
+# authors of the base paper (Kupianskyi, Horsley, Phillips, arXiv:2209.11081):
+# https://github.com/structuredlightlab/gradient_ascent_phase_mask_design
+# That file is stored with Git LFS there, so the plain raw.githubusercontent.com URL only gives
 # a 134-byte pointer; the media.githubusercontent.com URL below serves the real file.
-# The authors' repo has no license file, so keep this data out of anything we publish.
-DATA_URL = (
+# The authors' repo has no license file, so keep both files out of anything we publish.
+DATA_PATH = Path("data/Total_speckle_sorter_bases.mat")
+AUTHORS_DATA_PATH = Path("data/Speckle_sorter_bases.mat")
+AUTHORS_DATA_URL = (
     "https://media.githubusercontent.com/media/structuredlightlab/"
     "gradient_ascent_phase_mask_design/master/Speckle_sorter_bases.mat"
 )
-DATA_PATH = Path("data/Speckle_sorter_bases.mat")
-DATA_SIZE_BYTES = 158_530_777  # used to detect a failed or partial download
+AUTHORS_DATA_SIZE_BYTES = 158_530_777  # used to detect a failed or partial download
 
 
 def ensure_data(path: str | Path = DATA_PATH) -> Path:
-    """Return `path`, downloading the speckle-bases file there first if it is missing."""
+    """Return `path`; if it is missing, build the 78-mode dataset there from the authors' file."""
     path = Path(path)
+    if not path.exists():
+        build_total_dataset(ensure_authors_data(), path)
+    return path
+
+
+def ensure_authors_data(path: Path = AUTHORS_DATA_PATH) -> Path:
+    """Return `path`, downloading the authors' 55-mode file there first if it is missing."""
     if path.exists():
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".part")
-    print(f"Downloading {DATA_URL}\n  -> {path} (~{DATA_SIZE_BYTES / 1e6:.0f} MB)")
-    urllib.request.urlretrieve(DATA_URL, tmp)
-    if tmp.stat().st_size != DATA_SIZE_BYTES:
+    print(f"Downloading {AUTHORS_DATA_URL}\n  -> {path} (~{AUTHORS_DATA_SIZE_BYTES / 1e6:.0f} MB)")
+    urllib.request.urlretrieve(AUTHORS_DATA_URL, tmp)
+    if tmp.stat().st_size != AUTHORS_DATA_SIZE_BYTES:
         size = tmp.stat().st_size
         tmp.unlink()
-        raise RuntimeError(f"Downloaded {size} bytes, expected {DATA_SIZE_BYTES}; try again.")
+        raise RuntimeError(f"Downloaded {size} bytes, expected {AUTHORS_DATA_SIZE_BYTES}; try again.")
     tmp.rename(path)
     return path
 
@@ -107,16 +118,16 @@ def load_speckle_sorter(
     real_dtype = torch.float64 if dtype == torch.complex128 else torch.float32
 
     path = ensure_data(path)
-    data = loadmat(str(path), variable_names=["Fibre_speckle_basis", "Gaussian_basis", "Gaussian_Masks"])
+    data = loadmat(str(path), variable_names=[INPUTS, TARGETS, CHANNELS])
 
     def prepare(key: str, out_dtype: torch.dtype) -> torch.Tensor:
-        t = torch.from_numpy(data[key][:n_modes]).to(out_dtype)
+        t = torch.from_numpy(data[key][:n_modes]).to(out_dtype)  # the first n_modes modes and their spots
         return _pad_to(t, n_px).to(device)
 
     return SorterTask(
-        inputs=prepare("Fibre_speckle_basis", dtype),
-        targets=prepare("Gaussian_basis", dtype),
-        channels=prepare("Gaussian_Masks", real_dtype),
+        inputs=prepare(INPUTS, dtype),
+        targets=prepare(TARGETS, dtype),
+        channels=prepare(CHANNELS, real_dtype),
     )
 
 
