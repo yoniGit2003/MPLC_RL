@@ -3,7 +3,7 @@
 Task: map N orthogonal speckle patterns onto N separated Gaussian spots.
   1. Data: `ensure_data` / `load_speckle_sorter` get the pre-generated speckles, target
      Gaussians and channel masks and pad them to the simulation grid (`SorterTask`).
-     `make_instance` builds new problems of the same size from them (random unitary mixing).
+     `make_instance` then builds new problems of the same size from them (random unitary mixing).
   2. Metrics: `sorter_metrics` / `evaluate_padded` score a set of phase masks.
   3. Trace: `History` records the metrics during a design run so GA and WFM can be compared.
 
@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import urllib.request
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 import torch
 from scipy.io import loadmat
 
-from .optics import MPLC
+from .optics import MPLC, SystemConfig
 
 # ---------------------------------------------------------------- data
 
@@ -94,28 +95,6 @@ def _pad_to(x: torch.Tensor, n_px: int) -> torch.Tensor:
     return torch.nn.functional.pad(x, (before, after, before, after))
 
 
-def random_unitary(n: int, seed: int) -> torch.Tensor:
-    """A random n x n unitary matrix, fully determined by `seed`."""
-    generator = torch.Generator().manual_seed(seed)
-    gaussian = torch.randn(n, n, dtype=torch.complex128, generator=generator)
-    q, r = torch.linalg.qr(gaussian)
-    # QR leaves a phase ambiguity per column; fixing it makes q uniformly ("Haar") random.
-    return q * (r.diagonal() / r.diagonal().abs())
-
-
-def make_instance(task: SorterTask, seed: int) -> SorterTask:
-    """A new sorting problem of the same size and difficulty, built from `task`.
-
-    Each new input mode is a random combination of the original modes, using a random
-    unitary matrix. A unitary mix of orthonormal modes is again orthonormal, and a random
-    mix of speckles is again speckle. The targets and channels stay the same, so the only
-    thing that changes is which input pattern has to go to which spot.
-    """
-    unitary = random_unitary(task.n_modes, seed).to(device=task.inputs.device)
-    mixed = torch.einsum("kn,nyx->kyx", unitary.to(task.inputs.dtype), task.inputs)
-    return SorterTask(inputs=mixed, targets=task.targets, channels=task.channels)
-
-
 def load_speckle_sorter(
     path: str | Path,
     n_modes: int,
@@ -141,6 +120,28 @@ def load_speckle_sorter(
     )
 
 
+def random_unitary(n: int, seed: int) -> torch.Tensor:
+    """A random n x n unitary matrix, fully determined by `seed`."""
+    generator = torch.Generator().manual_seed(seed)
+    gaussian = torch.randn(n, n, dtype=torch.complex128, generator=generator)
+    q, r = torch.linalg.qr(gaussian)
+    # QR leaves a phase ambiguity per column; fixing it makes q uniformly ("Haar") random.
+    return q * (r.diagonal() / r.diagonal().abs())
+
+
+def make_instance(task: SorterTask, seed: int) -> SorterTask:
+    """A new sorting problem of the same size and difficulty, built from `task`.
+
+    Each new input mode is a random combination of the original modes, using a random
+    unitary matrix. A unitary mix of orthonormal modes is again orthonormal, and a random
+    mix of speckles is again speckle. The targets and channels stay the same, so the only
+    thing that changes is which input pattern has to go to which spot.
+    """
+    unitary = random_unitary(task.n_modes, seed).to(device=task.inputs.device)
+    mixed = torch.einsum("kn,nyx->kyx", unitary.to(task.inputs.dtype), task.inputs)
+    return SorterTask(inputs=mixed, targets=task.targets, channels=task.channels)
+
+
 # ---------------------------------------------------------------- metrics
 
 @dataclass
@@ -152,13 +153,6 @@ class SorterMetrics:
     efficiency_per_mode: torch.Tensor
     loc_fidelity_per_mode: torch.Tensor
     power_matrix: torch.Tensor  # [k, n] = power of input n landing in channel k
-
-    def summary(self) -> str:
-        return (
-            f"crosstalk={100 * self.crosstalk:6.2f}%  "
-            f"efficiency={100 * self.efficiency:6.2f}%  "
-            f"loc.fidelity={100 * self.loc_fidelity:6.2f}%"
-        )
 
 
 @torch.no_grad()
@@ -184,16 +178,22 @@ def sorter_metrics(psi: torch.Tensor, task: SorterTask) -> SorterMetrics:
     )
 
 
+@lru_cache(maxsize=4)
+def _padded_simulator(cfg: SystemConfig, device: torch.device, dtype: torch.dtype) -> MPLC:
+    """The larger simulator used by `evaluate_padded`, built once per setup and then reused."""
+    return MPLC(cfg, device, dtype)
+
+
 @torch.no_grad()
 def evaluate_padded(mplc: MPLC, masks: torch.Tensor, task: SorterTask, pad: int = 200) -> SorterMetrics:
-    """Evaluate the final masks on a larger grid so FFT wrap-around cannot flatter the result.
+    """Evaluate masks on a larger grid so FFT wrap-around cannot flatter the result.
 
     FFT propagation is periodic: light leaving one edge of the grid re-enters from the
     opposite edge. Zero-padding the fields and masks by `pad` pixels per side removes
     that, and the field is cropped back before the Fourier lens.
     """
     n = mplc.cfg.n_px
-    wide = MPLC(mplc.cfg.resized(n + 2 * pad), mplc.device, mplc.dtype)
+    wide = _padded_simulator(mplc.cfg.resized(n + 2 * pad), mplc.device, mplc.dtype)
 
     field = _pad_to(mplc.input_to_first_plane(task.inputs), n + 2 * pad)
     wide_masks = _pad_to(masks, n + 2 * pad)

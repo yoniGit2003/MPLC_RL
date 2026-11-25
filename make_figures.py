@@ -1,8 +1,8 @@
-"""Figures for a run folder of run_comparison.py, built only from its saved .pt files.
+"""Figures for a run folder of wfm_vs_ga_sorter.py, built only from its saved .pt files.
 
     python make_figures.py outputs/<run folder>
 
-run_comparison.py calls this at the end of a run; rerun it any time to restyle the plots
+wfm_vs_ga_sorter.py calls this at the end of a run; rerun it any time to restyle the plots
 without redoing the designs. It writes:
   crosstalk_vs_modes.png   crosstalk and efficiency against the number of modes, per method and
                            plane count, with the paper's Fig. 2 values where it has them

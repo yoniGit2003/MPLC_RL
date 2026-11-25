@@ -1,0 +1,70 @@
+"""Acceptance check of Stage B1, small enough for a laptop CPU (a few minutes):
+
+  1. An episode where the controller changes nothing gives exactly the authors' GA:
+     the same masks, the same trace and the same design cost.
+  2. Every kind of action runs and gives a finite observation.
+
+    python -m rl.check_env
+
+This is a check, not an experiment, so it prints PASS/FAIL and writes nothing.
+"""
+from __future__ import annotations
+
+import numpy as np
+import torch
+
+from mplc.algorithms import GAConfig, run_ga
+from mplc.optics import MPLC, SystemConfig
+from mplc.sorter import DATA_PATH, load_speckle_sorter, make_instance
+from rl.env import PERTURBATIONS, Action, EnvConfig, MPLCEnv
+
+# A tiny problem: 6 modes on the stored 400 px bases, 3 planes. The chunks (25) do not line up
+# with GA's evaluations (every 10) or with the episode length (60), on purpose.
+N_MODES, N_PX, N_PLANES = 6, 400, 3
+ITERATIONS, CHUNK = 60, 25
+DEVICE, DTYPE = torch.device("cpu"), torch.complex64
+
+
+def report(name: str, ok: bool) -> bool:
+    print(f"{'PASS' if ok else 'FAIL'}  {name}")
+    return ok
+
+
+def main() -> None:
+    system = SystemConfig(n_px=N_PX, n_planes=N_PLANES)
+    task = make_instance(load_speckle_sorter(DATA_PATH, N_MODES, N_PX, DEVICE, DTYPE), seed=1)
+    ga_cfg = GAConfig(iterations=ITERATIONS, early_stop=False)
+
+    # 1. The authors' GA, and the environment with "change nothing" actions, each on its own simulator.
+    reference_mplc = MPLC(system, DEVICE, DTYPE)
+    masks, history = run_ga(reference_mplc, task, ga_cfg)
+
+    env = MPLCEnv(MPLC(system, DEVICE, DTYPE), EnvConfig(chunk_iterations=CHUNK, max_iterations=ITERATIONS, ga=ga_cfg))
+    env.reset(task)
+    done, steps = False, 0
+    while not done:
+        _, _, done, info = env.step(Action())
+        steps += 1
+
+    results = [
+        report(f"episode has {steps} steps (expected 3: 25 + 25 + 10 iterations)", steps == 3),
+        report("masks identical to the authors' GA", torch.equal(masks, env.ga.masks)),
+        report("crosstalk trace identical", history.crosstalk == env.ga.history.crosstalk),
+        report("design cost identical", history.propagations_total == info["propagations"]),
+    ]
+
+    # 2. Every kind of action, once each, on a short episode.
+    actions = [Action(step_change=2.0, beta=3.0, gamma=0.1, focus=1.5)] + [Action(perturbation=p) for p in PERTURBATIONS]
+    env.reset(task)
+    for action in actions:
+        if env.ga.iteration >= ITERATIONS:
+            env.reset(task)
+        observation, reward, _, _ = env.step(action)
+        results.append(report(f"action {action} gives a finite observation and reward",
+                              bool(np.isfinite(observation).all()) and np.isfinite(reward)))
+
+    print("ALL PASSED" if all(results) else "SOME CHECKS FAILED")
+
+
+if __name__ == "__main__":
+    main()

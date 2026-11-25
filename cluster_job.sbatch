@@ -1,13 +1,12 @@
 #!/bin/bash
-# GA on several 55-mode sorting problems: how much does it vary, and where does it stall?
+# One job script for every run on the cluster: sets up Python with a GPU build of PyTorch,
+# checks that PyTorch sees the GPU, then runs the given script on it.
 # Submit from ~/mplc_rl (see CLUSTER.md):
-#   sbatch --export=ALL,GIT_COMMIT=<commit> ga_instance_variation.sbatch [extra ga_instance_variation.py arguments]
-# Output: outputs/ga_instance_variation_<date_time>_job<id>/   GPU info, errors and pip messages: slurm-<id>.out
-#SBATCH --job-name=ga_instance_variation
+#   sbatch --job-name=<script name> --time=<limit> --export=ALL,GIT_COMMIT=<commit> cluster_job.sbatch <script>.py [script arguments]
+# Output: the script's own folder under outputs/; GPU info, errors and pip messages go to slurm-<id>.out
+#SBATCH --job-name=mplc
 #SBATCH --partition=fullservers
 #SBATCH --gres=gpu:1
-# srvr-1 has a broken GPU driver (nvidia-smi: "Driver/library version mismatch"); job 298 died there.
-#SBATCH --exclude=srvr-1
 #SBATCH --mem=16G
 #SBATCH -c4
 #SBATCH --time=06:00:00
@@ -15,6 +14,9 @@
 
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
+
+script="$1"
+shift
 
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 
@@ -31,4 +33,4 @@ pip install --quiet --disable-pip-version-check -r requirements.txt
 python -c "import torch; print('torch', torch.__version__, '| cuda available:', torch.cuda.is_available())"
 
 # --single: complex64. The RTX 2080 Ti is ~30x slower in double precision.
-python ga_instance_variation.py --device cuda --single "$@"
+python "$script" --device cuda --single "$@"

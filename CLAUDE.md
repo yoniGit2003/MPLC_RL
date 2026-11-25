@@ -28,7 +28,7 @@ Final crosstalk is only one of them. The plan (`context/main.pdf`, sections 1.3 
 1. **Better final quality** (lower C_r on sorters, higher f_M on circuits).
    - Via: kicks out of bad basins, learned annealing, focus knob.
    - Measured by: C1 (>=25% lower C_r on T1-T3).
-   - Stage A so far: on T1 (d=55, M=5) all 11 instances end at the same padded C_r (~2.04%, spread ~1%), so we do not yet know whether a better optimum exists. Open: the headroom check (see Next).
+   - Stage A so far: on T1 (d=55, M=5) all 11 instances end at the same padded C_r (~2.04%, spread ~1%), so we do not yet know whether a better optimum exists. The controllers in Stage B will show it.
 2. **Faster convergence at equal quality** (fewer iterations or propagations to the same C_r).
    - Via: step-size multiplier, annealing.
    - Measured by: C3 (>=40% fewer iterations to threshold; stands as a separate result if final quality is only matched), using t(C_r <= 0.05) and iterations to GA's final quality.
@@ -80,13 +80,13 @@ Final crosstalk is only one of them. The plan (`context/main.pdf`, sections 1.3 
 - **Risks:** reward hacking (audit on held-out instances), RL sample cost (reduced 350x350 grids for training), baseline non-reproducibility (Stage A gate).
 
 ## Current status (UPDATE THIS at the end of each work session)
-- Last updated: 2026-11-22 (evening, after the GA instance-variation run)
+- Last updated: 2026-11-25 (code cleanup; Stage B1 environment built and checked)
 - Stage A has run on the cluster (job 289, 36/36 designs, 1h14m, results in `outputs/wfm_vs_ga_sorter/` (renamed by the user from `wfm_vs_ga_sorter_2026-11-20_1653_job289`); only its `run.log` and figures are in git, the `.pt` files with the masks are local and in OneDrive).
   - N=55, M=5: GA crosstalk 2.09% (paper ~2%, matches), WFM 13.3% (paper ~18%, 26% lower, outside the +-20% gate); WFM/GA ratio 6.4x vs ~9x. M=3 curves and all trends match the paper. 5 planes beat 3 planes for both methods.
   - WFM gap: accepted, not a blocker. Our WFM is stronger than the paper's at M=5; the paper's WFM has a smoothing parameter `b` (lowers performance) that ours lacks, and we ran one seed. WFM is only a reference; RL is measured against GA.
   - Padded evaluation (all `[results]` numbers) is worse than the unpadded trace (GA N=55 M=5: 2.09% vs ~0.8%): GA designs on the periodic FFT grid, so some light wraps around.
   - GA is a faithful port of the authors' notebook. WFM is our own implementation (it isn't in their repo).
-  - The run: WFM and GA for N in {3,6,10,15,21,28,36,45,55} x M in {3,5}, 700 px, up to 1000 iterations (GA stops early), single precision (complex64) on the cluster GPU. One cluster job (`wfm_vs_ga_sorter.sbatch`), no smoke jobs.
+  - The run: WFM and GA for N in {3,6,10,15,21,28,36,45,55} x M in {3,5}, 700 px, up to 1000 iterations (GA stops early), single precision (complex64) on the cluster GPU. One cluster job (then `wfm_vs_ga_sorter.sbatch`, now `cluster_job.sbatch wfm_vs_ga_sorter.py`), no smoke jobs.
   - Job 287 ran on the CPU by mistake (PyTorch too new for the driver) and was cancelled after 4 designs; its folder `2026-11-20_1602_job287` on the cluster is not the real run.
 - Data: `data/Speckle_sorter_bases.mat` (158 MB, gitignored) comes from the authors' repo. It is downloaded automatically on first use (`ensure_data` in `mplc/sorter.py`); the authors' repo has no license, so never publish it.
 - Both PCs can reach the cluster (own SSH key each, TAU VPN required).
@@ -99,23 +99,35 @@ Final crosstalk is only one of them. The plan (`context/main.pdf`, sections 1.3 
   - By the padded score GA is within 1% of its final value at ~iteration 1300 (remaining gain 5.8% after 500, 1.6% after 1000, 0.5% after 1500). So T_max = 1500 (the plan's value) is right.
   - Wrap-around confirmed: padded/unpadded crosstalk rises from 1.57 (iteration 100) to 2.79 (iteration 2000), so the late unpadded gains are partly not real. The RL reward must use the padded score.
   - Caveat: the mixed instances are nearly interchangeable (all share the same 55-dim mode space), a weak test of generalisation to different problems.
-- Next: (1) a cheap headroom check before building the environment: change GA's hyperparameters (step size, beta, warm-up) on the development seeds 1-10 and measure several things, not only final crosstalk: final padded C_r, iterations to a target C_r, efficiency, worst-mode C_r, and whether the best hyperparameters differ between setups (d, M), which is what amortisation needs (see "What RL could improve"). Only if none of these moves is the case for a controller weak. (2) Then Stage B1 (the environment). Not yet done: the 28x28 circuit anchor (Stage A step 2), and GA behaviour on the small, cheap grids RL will train on (the stored bases are 400x400 px, so a 350 px grid needs resampling; d=70 cannot be made from the 55-mode file).
+- 2026-11-25: code cleanup before Stage B (no numbers changed; checked by re-running both experiment scripts on a tiny CPU case and diffing the logs): shared log helpers moved to `mplc/run_log.py`, `run_comparison.py` renamed `wfm_vs_ga_sorter.py`, the two job files replaced by one `cluster_job.sbatch`, and no node is excluded any more (check availability before each submission, see `CLUSTER.md`).
+- Decision (2026-11-25): go straight to Stage B, following the plan. No separate check of GA's settings first; the hand-written controller (B2) and the ablations (B3) answer which settings matter.
+- Decision (2026-11-25): `mplc/algorithms.py` is the authors' WFM and GA and is never edited again. The controllable GA is a copy, `mplc/ga_stepper.py`; `rl/check_env.py` proves the two agree.
+- Stage B1 done (2026-11-25): `mplc/ga_stepper.py` (GA that runs in chunks and keeps its state) and `rl/env.py` (reset/step environment, Action, observation, reward). Acceptance check `python -m rl.check_env` passes on the laptop CPU in ~1.5 min: with Action() every step, masks, crosstalk trace and design cost are identical to `run_ga`; every action kind runs.
+  - Choices made in B1 that the plan left open (revisit if needed): only beta and gamma are knobs (alpha = 1, since the sign update only sees ratios); step changes multiply (per decision in [0.5, 2], total in [1/32, 32]); focus k weights modes by crosstalk_n ** k (None = the authors' efficiency equalisation); the kick hits the plane with the smallest gradient (rms 0.5 rad, ~10 px features); "wfm_sweep" = one WFM iteration from the current masks; reward in percentage points of padded crosstalk; the padded measurement after each chunk is not design cost but is counted in `padded_evaluations` (how to charge it in the equal-budget comparison is open for Stage C).
+- Next: Stage B2, the hand-written controller (rule-based annealing plus kick-on-plateau) as the baseline RL must beat, run through the same environment. Not yet done: the 28x28 circuit anchor (Stage A step 2), and GA behaviour on the small, cheap grids RL will train on (the stored bases are 400x400 px, so a 350 px grid needs resampling; d=70 cannot be made from the 55-mode file).
 
 ## Code layout
 - `mplc/optics.py`: SystemConfig, angular-spectrum propagation, and the `MPLC` class (forward/backward passes, Fourier lens to the output plane). It counts "propagations" (all modes across one gap or the lens), the compute unit for comparing methods (later also GA+RL).
 - `mplc/sorter.py`: the sorter task and how it is scored.
   - Data: `ensure_data` downloads the speckle bases into `data/` if missing; `load_speckle_sorter` loads them into a `SorterTask`.
-  - Metrics: crosstalk, efficiency and localised fidelity. `evaluate_padded` is the final evaluation without FFT wrap-around.
-  - `History`: the optimisation trace.
   - `make_instance(task, seed)`: a new problem of the same size, from a random unitary mix of the input modes (`random_unitary`).
-- `mplc/algorithms.py`: the two design methods, gradient ascent (`run_ga`, `GAConfig`) and wavefront matching (`run_wfm`, `WFMConfig`). `run_ga` takes an optional observe-only `on_eval` callback (used for padded checkpoints).
-- `run_comparison.py`: runs both methods over a grid of N and M and writes `outputs/wfm_vs_ga_sorter_<date_time>[_job<id>]/` (one folder holds the log, `.pt` files and figures).
+  - Metrics: crosstalk, efficiency and localised fidelity. `evaluate_padded` is the evaluation without FFT wrap-around (it reuses one larger simulator per setup).
+  - `History`: the optimisation trace.
+- `mplc/algorithms.py`: the authors' two design methods, gradient ascent (`run_ga`, `GAConfig`) and wavefront matching (`run_wfm`, `WFMConfig`). Frozen: never edit. `run_ga` takes an optional observe-only `on_eval` callback (used for padded checkpoints).
+- `mplc/ga_stepper.py`: a copy of the authors' GA that runs in chunks (`GAStepper.run(n)`), keeps its state between them, takes new `GASettings` (step scale, beta, gamma, mode focus) and interventions (`kick`, `set_masks`), and reports per-plane gradient size and sign agreement.
+- `mplc/run_log.py`: helpers shared by the experiment scripts (run folder, git commit, timestamps, GPU sync, the text tables of `run.log`).
+- Experiment scripts at the top level; each script, its output folder and its job name share one name:
+- `wfm_vs_ga_sorter.py`: runs both methods over a grid of N and M and writes `outputs/wfm_vs_ga_sorter_<date_time>[_job<id>]/` (one folder holds the log, `.pt` files and figures).
   - `run.log`: every number, with a fixed structure written only by code: [run], [definitions], [system], configs, [results] (one row per design, columns ready for GA+RL rows later), [per_mode] and [trace ...] for the largest design, [files]. It contains our results only, never the paper's. Nothing is printed to the console.
   - One `.pt` per design (plain dicts, `torch.load(weights_only=True)`).
 - `make_figures.py`: builds `crosstalk_vs_modes.png`, `mode_gallery.png`, `crosstalk_matrix.png`, `convergence.png` from a run folder. The paper's Fig. 2 crosstalk values (read by eye, approximate) live only here.
-- `wfm_vs_ga_sorter.sbatch`: the Slurm job for that grid (see `CLUSTER.md`).
-- `ga_instance_variation.py` (+ `.sbatch`): GA on several instances (original + unitary-mixed), early stop off, unpadded trace plus padded checkpoints; writes `outputs/ga_instance_variation_<date_time>[_job<id>]/` (`run.log`, `instance<k>.pt`, `crosstalk_traces.png`).
+- `ga_instance_variation.py`: GA on several instances (original + unitary-mixed), early stop off, unpadded trace plus padded checkpoints; writes `outputs/ga_instance_variation_<date_time>[_job<id>]/` (`run.log`, `instance<k>.pt`, `crosstalk_traces.png`).
 - `analyse_instance_variation.py <run folder>`: reads that folder and writes `analysis.log` (validity, spread, stall points, padded vs unpadded) and `stall_analysis.png`.
+- `cluster_job.sbatch <script>.py [arguments]`: the one Slurm job file for every cluster run (see `CLUSTER.md`).
+- `rl/`: the RL layer, kept separate from the physics in `mplc/`.
+  - `rl/env.py`: `MPLCEnv` (reset(task) / step(Action) -> observation, reward, done, info), `Action` (defaults = change nothing), `EnvConfig` (K=25, T_max=1500), `OBSERVATION_NAMES` (19 numbers, independent of grid size, N and M).
+  - `rl/check_env.py`: the B1 acceptance check, `python -m rl.check_env` (tiny, CPU, prints PASS/FAIL).
+  - Planned: the hand-written controller (B2), PPO training (B3).
 - Known notebook-vs-paper differences:
   - The notebook defaults to 3 planes, while the paper anchor uses 5.
   - The notebook updates masks one at a time (sequential), not all at once.

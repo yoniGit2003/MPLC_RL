@@ -39,50 +39,60 @@ for each step, then report results.
 - `scancel <id>` — cancel
 
 ## GPU and PyTorch
-- The 2080 Ti nodes (11 GB, driver 550 = CUDA 12.4 at most) are srvr-2 and srvr-3; check `sinfo -N -o '%N %t %G'`.
-- As of 2026-11-22: srvr-3 was down, and **srvr-1 (an RTX 5000 Ada) has a broken GPU driver** (`nvidia-smi`: "Driver/library version mismatch", kernel module 595.71.05 vs library 595.84; only an admin can fix it, by a reboot). A job landing there dies in seconds (job 298), so `ga_instance_variation.sbatch` has `#SBATCH --exclude=srvr-1`. That leaves only srvr-2, shared with other users, so jobs can wait a long time `PENDING (Resources)`. See who holds it with `squeue -p fullservers -o '%i %u %T %M %R'`. Re-check srvr-1 with a short `srun -w srvr-1 --gres=gpu:1 -t 2 nvidia-smi -L` before dropping the exclude.
+- GPU nodes: srvr-2 and srvr-3 have RTX 2080 Ti (11 GB, driver 550 = CUDA 12.4 at most); srvr-1 has an RTX 5000 Ada.
+  Node state changes, so never exclude a node by default: check what is available before every submission (workflow step 2).
+- History: on 2026-11-22 srvr-3 was down and srvr-1 had a broken GPU driver (`nvidia-smi`: "Driver/library version
+  mismatch"; job 298 died there in seconds). Later that day another user's job ran on srvr-1, so it may be fixed.
+  If a job dies within seconds with a driver/NVML error in `slurm-<jobid>.out`, tell the user which node it was
+  and resubmit; check a node with `srun -w <node> --gres=gpu:1 -t 2 nvidia-smi -L`.
+- The GPUs are shared with other users, so jobs can wait `PENDING (Resources)`.
 - PyTorch must be a CUDA 12.4 build (`torch==2.6.0` from `https://download.pytorch.org/whl/cu124`).
   The newest PyTorch from PyPI needs a newer driver and silently falls back to the CPU (job 287 ran
   on the CPU this way and was cancelled).
 - Job scripts run with `--device cuda`, so a missing GPU fails at once instead of running on the CPU.
 - The 2080 Ti is ~30x slower in double precision, so runs use `--single` (complex64).
 
-## Job scripts
-- `wfm_vs_ga_sorter.sbatch`: the WFM vs GA grid. It prints the GPU into `slurm-<jobid>.out`, creates
-  `.venv` if missing, installs the CUDA 12.4 PyTorch and `requirements.txt` (quick when already
-  installed), then runs `run_comparison.py --device cuda --single` with any extra arguments.
-- Results: `outputs/wfm_vs_ga_sorter_<date_time>_job<jobid>/` with `run.log`, the `.pt` files and the figures.
-  The folder name contains the job ID, so `jobs.log` is enough to find it.
-- `ga_instance_variation.sbatch`: same setup (venv, CUDA 12.4 PyTorch, `--device cuda --single`), plus a line that
-  prints `torch ... cuda available: ...` into `slurm-<jobid>.out`; runs `ga_instance_variation.py`.
-  Results: `outputs/ga_instance_variation_<date_time>_job<jobid>/`. Upload `ga_instance_variation.py` and the `.sbatch`
-  together with the usual files (`scp -r mplc run_comparison.py make_figures.py ga_instance_variation.py requirements.txt <script>.sbatch`;
-  `ga_instance_variation.py` imports helpers from `run_comparison.py`).
+## Job script
+- One job file for every run: `cluster_job.sbatch <script>.py [script arguments]`. It prints the GPU into
+  `slurm-<jobid>.out`, creates `.venv` if missing, installs the CUDA 12.4 PyTorch and `requirements.txt`
+  (quick when already installed), prints `torch ... cuda available: ...`, then runs the script with
+  `--device cuda --single` plus the given arguments.
+- Each script writes its own folder, `outputs/<script name>_<date_time>_job<jobid>/` (e.g. `wfm_vs_ga_sorter_...`,
+  `ga_instance_variation_...`). The folder name contains the job ID, so `jobs.log` is enough to find it.
+- Set the job name and time limit at submission (`--job-name=<script name> --time=<limit>`); the file's default
+  limit is 6 h. Ask for a realistic limit: the GPUs are shared.
 - Check a running job is on the GPU: `slurm-<jobid>.out` shows `cuda available: True` and the `device` line of `run.log` names the GPU.
-- Windows line endings break the `.sbatch` on the cluster; run `sed -i 's/\r$//' <script>.sbatch` there after uploading.
+- Windows line endings break the `.sbatch` on the cluster; the submit command below strips them first.
+- The cluster's `~/mplc_rl` still holds old files from before 2026-11-25 (`run_comparison.py`, `stage_a.sbatch`,
+  `ga_instance_variation.sbatch`); they are unused.
 
 ## The workflow (VPN on; run from the local project root)
 Let `H = eprojuser005@132.66.53.160`.
-1. Upload the code (every time):
+1. Upload the code (every time): the `mplc` package, every top-level script, `requirements.txt` and the job file:
    `ssh -o BatchMode=yes H "mkdir -p mplc_rl/data"`
-   `scp -r mplc run_comparison.py make_figures.py requirements.txt wfm_vs_ga_sorter.sbatch H:~/mplc_rl/`
+   `scp -r mplc wfm_vs_ga_sorter.py ga_instance_variation.py make_figures.py requirements.txt cluster_job.sbatch H:~/mplc_rl/`
+   (add new top-level scripts to this list when they appear)
    First time only (or if missing on the cluster), the data:
    `scp data\Speckle_sorter_bases.mat H:~/mplc_rl/data/`
-2. Submit, passing the local commit (the cluster copy has no git). Commit local changes first, so the
+2. Check what is available: `sinfo -N -o '%N %t %G'` (node states and GPUs) and
+   `squeue -p fullservers -o '%i %u %T %M %l %R'` (who is using or waiting for the GPUs). Tell the user in one
+   line if no GPU node is up or all are busy, then submit anyway (Slurm queues the job).
+3. Submit, passing the local commit (the cluster copy has no git). Commit local changes first, so the
    commit really matches the uploaded code:
-   `ssh -o BatchMode=yes H "cd mplc_rl && sbatch --export=ALL,GIT_COMMIT=<git rev-parse --short HEAD> wfm_vs_ga_sorter.sbatch"`
+   `ssh -o BatchMode=yes H "cd mplc_rl && sed -i 's/\r$//' cluster_job.sbatch && sbatch --job-name=<script name> --time=<limit> --export=ALL,GIT_COMMIT=<git rev-parse --short HEAD> cluster_job.sbatch <script>.py [arguments]"`
    → note the job ID.
-3. Log it: append a line to `jobs.log` in the local project root:
+4. Log it: append a line to `jobs.log` in the local project root:
    `<date time> | <jobid> | <script> | <short description>`
    (so a later session can find the job after the PC was off).
-4. Poll `squeue` about every minute (longer for long jobs) until the job is gone, then check `sacct`.
-5. Download into the local project:
+5. Poll `squeue` about every minute (longer for long jobs) until the job is gone, then check `sacct`.
+6. Download into the local project:
    `scp -r "H:~/mplc_rl/outputs/*_job<jobid>" .\outputs\`
    `scp H:~/mplc_rl/slurm-<jobid>.out .\outputs\<the run folder just downloaded>\`
-6. Read `run.log` and the figures and summarize the results for the user. If it failed, read
+   If Slurm restarted the job (e.g. after a NODE_FAIL), there can be two folders for one job ID; take the one with files.
+7. Read `run.log` and the figures and summarize the results for the user. If it failed, read
    `slurm-<jobid>.out`, fix the problem, and resubmit (repeat from step 1). For bigger problems
    (wrong approach, no GPU, repeated failures) stop and ask.
 
 ## Resuming in a new session
 If the user asks "did my job finish?": read `jobs.log` for the latest job ID(s); if missing, use
-`squeue -u eprojuser005` and `sacct -u eprojuser005 --starttime <date>`. Then continue from step 4.
+`squeue -u eprojuser005` and `sacct -u eprojuser005 --starttime <date>`. Then continue from step 5.

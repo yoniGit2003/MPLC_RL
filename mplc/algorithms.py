@@ -53,7 +53,7 @@ from .sorter import History, SorterTask, sorter_metrics
 
 @dataclass
 class GAConfig:
-    iterations: int = 300
+    iterations: int = 1500                # T_max: GA is within 1% of its final padded crosstalk by ~1300 (job 299)
     alpha: float = 1.0
     beta: float = 2.0
     gamma: float = 0.0
@@ -141,7 +141,7 @@ def run_ga(
 
 @dataclass
 class WFMConfig:
-    iterations: int = 300
+    iterations: int = 1000                # as in the WFM vs GA comparison; WFM has flattened long before
     phase_correction: bool = True
     eval_every: int = 10
 

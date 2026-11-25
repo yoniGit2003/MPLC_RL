@@ -9,18 +9,16 @@ The log has a fixed structure that depends only on the run. It is rewritten afte
 design, so a run that stops early still leaves a valid log of what finished.
 
 Examples:
-    python run_comparison.py                                # full grid (default)
-    python run_comparison.py --modes 55 --planes 5          # one design per method
+    python wfm_vs_ga_sorter.py                                # full grid (default)
+    python wfm_vs_ga_sorter.py --modes 55 --planes 5          # one design per method
 """
 from __future__ import annotations
 
 import argparse
 import os
 import platform
-import subprocess
 import time
 from dataclasses import asdict
-from datetime import datetime
 from pathlib import Path
 
 import torch
@@ -28,6 +26,7 @@ import torch
 from make_figures import make_figures
 from mplc.algorithms import GAConfig, WFMConfig, run_ga, run_wfm
 from mplc.optics import MPLC, SystemConfig
+from mplc.run_log import git_commit, key_values, now, pct, run_folder, synchronize, table
 from mplc.sorter import BASES_SIZE, DATA_PATH, History, SorterMetrics, SorterTask, evaluate_padded, load_speckle_sorter
 
 RUN_NAME = "wfm_vs_ga_sorter"  # prefix of the output folder
@@ -68,25 +67,6 @@ def parse_args() -> argparse.Namespace:
 
 # ---------------------------------------------------------------- helpers
 
-def git_commit() -> str:
-    """Commit of the code. On the cluster there is no .git, so the job passes it in GIT_COMMIT."""
-    if os.environ.get("GIT_COMMIT"):
-        return os.environ["GIT_COMMIT"]
-    try:
-        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return ""
-
-
-def run_folder(root: Path, run_name: str = RUN_NAME) -> Path:
-    name = f"{run_name}_{datetime.now().strftime('%Y-%m-%d_%H%M')}"
-    if os.environ.get("SLURM_JOB_ID"):
-        name += f"_job{os.environ['SLURM_JOB_ID']}"
-    folder = root / name
-    folder.mkdir(parents=True, exist_ok=False)
-    return folder
-
-
 def first_modes(task: SorterTask, n: int) -> SorterTask:
     return SorterTask(inputs=task.inputs[:n], targets=task.targets[:n], channels=task.channels[:n])
 
@@ -99,29 +79,6 @@ def crop_centre(x: torch.Tensor, size: int) -> torch.Tensor:
 def gallery_modes(n_modes: int) -> list[int]:
     """First, middle and last mode (0-based)."""
     return sorted({0, n_modes // 2, n_modes - 1})
-
-
-def synchronize(device: torch.device) -> None:
-    if device.type == "cuda":
-        torch.cuda.synchronize(device)
-
-
-def pct(x: float) -> str:
-    return f"{100 * x:.3f}"
-
-
-def table(headers: list[str], rows: list[list[str]]) -> list[str]:
-    widths = [max([len(h)] + [len(r[i]) for r in rows]) for i, h in enumerate(headers)]
-
-    def line(values: list[str]) -> str:
-        return "  ".join(v.ljust(w) if i == 0 else v.rjust(w) for i, (v, w) in enumerate(zip(values, widths))).rstrip()
-
-    return [line(headers)] + [line(r) for r in rows]
-
-
-def key_values(pairs: dict) -> list[str]:
-    width = max(len(k) for k in pairs)
-    return [f"{k.ljust(width)}  {v}" for k, v in pairs.items()]
 
 
 # ---------------------------------------------------------------- one design
@@ -153,7 +110,7 @@ def result_row(method: str, n: int, m: int, n_px: int, history: History, final: 
 
 def write_log(path: Path, run_info: dict, system: SystemConfig, configs: dict, rows: list[list[str]],
               reference: tuple[int, int], reference_runs: dict, files: list[str]) -> None:
-    lines = ["STAGE A RUN LOG", ""]
+    lines = ["WFM VS GA SORTER LOG", ""]
 
     lines += ["[run]"] + key_values(run_info) + [""]
     lines += ["[definitions]"] + DEFINITIONS + [""]
@@ -204,13 +161,13 @@ def main() -> None:
     dtype = torch.complex64 if args.single else torch.complex128
     modes, planes = sorted(set(args.modes)), sorted(set(args.planes))
     reference = (modes[-1], planes[-1])
-    folder = run_folder(args.out_root)
+    folder = run_folder(args.out_root, RUN_NAME)
     log_path = folder / "run.log"
 
     configs = {m: RUNNERS[m][1](iterations=args.iterations) for m in args.algorithms}
     total = len(modes) * len(planes) * len(args.algorithms)
     run_info = {
-        "started": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "started": now(),
         "finished": "",
         "designs_completed": f"0 / {total}",
         "git_commit": git_commit(),
@@ -279,7 +236,7 @@ def main() -> None:
     try:
         make_figures(folder)
     finally:
-        run_info["finished"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        run_info["finished"] = now()
         log(saved_files())
 
 

@@ -21,7 +21,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
-from run_comparison import key_values, table
+from mplc.run_log import key_values, table
 
 GAIN_AT = [250, 500, 1000, 1500]  # iterations at which the remaining gain is reported
 RATIO_AT = [100, 500, 1000, 1500, 2000]  # iterations at which padded / unpadded is reported
@@ -63,7 +63,8 @@ def spread(values: list[float]) -> list[str]:
     return [f"{median:.3f}", f"{q3 - q1:.3f}", f"{(q3 - q1) / median:.1%}", f"{min(values):.3f}", f"{max(values):.3f}"]
 
 
-def analyse(records: list[dict]) -> tuple[list[str], dict]:
+def analyse(records: list[dict]) -> list[str]:
+    """The text sections of analysis.log."""
     original = [r for r in records if r["kind"] == "original"]
     mixed = [r for r in records if r["kind"] == "mixed"]
     padded_final = {r["instance"]: 100 * r["final"]["crosstalk"] for r in records}
@@ -110,7 +111,7 @@ def analyse(records: list[dict]) -> tuple[list[str], dict]:
                 values.append(pc[pit == t][0] / c[it == t][0])
         ratios.append([str(t), f"{np.median(values):.2f}" if values else "n/a"])
     lines += table(["iteration", "padded_over_unpadded"], ratios)
-    return lines, {"mixed": mixed, "original": original}
+    return lines
 
 
 def make_figure(records: list[dict], path: Path) -> None:
@@ -136,7 +137,7 @@ def main() -> None:
     folder = parser.parse_args().folder
 
     records = load(folder)
-    lines, _ = analyse(records)
+    lines = analyse(records)
     header = ["ANALYSIS OF " + folder.name, ""] + key_values({"instances": len(records), "iterations": records[0]["iterations_run"]}) + [""]
     (folder / "analysis.log").write_text("\n".join(header + lines) + "\n", encoding="utf-8")
     make_figure(records, folder / "stall_analysis.png")

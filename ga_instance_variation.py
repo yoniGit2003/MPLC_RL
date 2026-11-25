@@ -26,7 +26,6 @@ import os
 import platform
 import time
 from dataclasses import asdict
-from datetime import datetime
 from pathlib import Path
 
 import matplotlib
@@ -37,8 +36,8 @@ import torch
 
 from mplc.algorithms import GAConfig, run_ga
 from mplc.optics import MPLC, SystemConfig
+from mplc.run_log import git_commit, key_values, now, pct, run_folder, synchronize, table
 from mplc.sorter import DATA_PATH, SorterTask, evaluate_padded, load_speckle_sorter, make_instance
-from run_comparison import git_commit, key_values, pct, run_folder, table
 
 RUN_NAME = "ga_instance_variation"
 TARGET_CROSSTALK = 0.05
@@ -87,12 +86,10 @@ def design_instance(seed: int, base_task: SorterTask, mplc: MPLC, cfg: GAConfig,
                 m = evaluate_padded(mplc, masks, task)
             padded_trace.append((iteration, m.crosstalk, m.efficiency))
 
-    if mplc.device.type == "cuda":
-        torch.cuda.synchronize(mplc.device)
+    synchronize(mplc.device)
     start = time.perf_counter()
     masks, history = run_ga(mplc, task, cfg, on_eval=record_padded)
-    if mplc.device.type == "cuda":
-        torch.cuda.synchronize(mplc.device)
+    synchronize(mplc.device)
     wall = time.perf_counter() - start
 
     with mplc.uncounted():
@@ -143,25 +140,19 @@ def summary_lines(records: list[dict]) -> list[str]:
 
 
 def trace_lines(records: list[dict], every: int) -> tuple[list[str], list[str]]:
-    """Unpadded and padded crosstalk (%) every `every` iterations, one column per instance."""
+    """Unpadded and padded crosstalk (%) every `every` iterations, one column per instance.
+
+    All instances run the same iterations, so their traces line up row by row.
+    """
     headers = ["iteration"] + [f"inst{r['instance']}" for r in records]
 
-    unpadded_rows = []
-    iterations = [i for i in records[0]["history"]["iteration"] if i % every == 0]
-    for it in iterations:
-        row = [str(it)]
-        for r in records:
-            h = r["history"]
-            row.append(pct(h["crosstalk"][h["iteration"].index(it)]) if it in h["iteration"] else "")
-        unpadded_rows.append(row)
+    unpadded = {r["instance"]: dict(zip(r["history"]["iteration"], r["history"]["crosstalk"])) for r in records}
+    unpadded_rows = [[str(it)] + [pct(unpadded[r["instance"]][it]) for r in records]
+                     for it in sorted(unpadded[records[0]["instance"]]) if it % every == 0]
 
-    padded_rows = []
-    for it in sorted({t[0] for r in records for t in r["padded_trace"]}):
-        row = [str(it)]
-        for r in records:
-            match = [t[1] for t in r["padded_trace"] if t[0] == it]
-            row.append(pct(match[0]) if match else "")
-        padded_rows.append(row)
+    padded_iterations = [t[0] for t in records[0]["padded_trace"]]
+    padded_rows = [[str(it)] + [pct(r["padded_trace"][i][1]) for r in records]
+                   for i, it in enumerate(padded_iterations)]
     return table(headers, unpadded_rows), table(headers, padded_rows)
 
 
@@ -215,7 +206,7 @@ def main() -> None:
     system = SystemConfig(n_px=args.n_px, n_planes=args.planes)
     cfg = GAConfig(iterations=args.iterations, early_stop=False)
     run_info = {
-        "started": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "started": now(),
         "finished": "",
         "instances_completed": f"0 / {len(args.seeds)}",
         "git_commit": git_commit(),
@@ -249,7 +240,7 @@ def main() -> None:
                 torch.cuda.empty_cache()
         make_figure(records, folder / "crosstalk_traces.png")
     finally:
-        run_info["finished"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        run_info["finished"] = now()
         log()
 
 
