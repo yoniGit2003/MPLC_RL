@@ -68,9 +68,9 @@ for each step, then report results.
 
 ## The workflow (VPN on; run from the local project root)
 Let `H = eprojuser005@132.66.53.160`.
-1. Upload the code (every time): the `mplc` package, every top-level script, `requirements.txt` and the job file:
+1. Upload the code (every time): the `mplc` and `rl` packages, every top-level script, `requirements.txt` and the job file:
    `ssh -o BatchMode=yes H "mkdir -p mplc_rl/data"`
-   `scp -r mplc wfm_vs_ga_sorter.py ga_instance_variation.py make_figures.py requirements.txt cluster_job.sbatch H:~/mplc_rl/`
+   `scp -r mplc rl wfm_vs_ga_sorter.py ga_instance_variation.py ga_vs_heuristic.py make_figures.py requirements.txt cluster_job.sbatch H:~/mplc_rl/`
    (add new top-level scripts to this list when they appear)
    First time only (or if missing on the cluster), the data:
    `scp data\Speckle_sorter_bases.mat H:~/mplc_rl/data/`
