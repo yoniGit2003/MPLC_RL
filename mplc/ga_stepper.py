@@ -52,6 +52,17 @@ def objective_gradient(psi: torch.Tensor, task: SorterTask, s: GASettings) -> to
     )
 
 
+def propagations_per_iteration(n_planes: int) -> int:
+    """Design cost of one GA iteration, in propagations (see optics.py).
+
+    For each mask m: refresh the forward fields after mask m-1 (n_planes - m propagations, none
+    for m = 0), go to the output plane and back (2), and carry the gradient back to mask m
+    (n_planes - 1 - m). Summed over the masks: n_planes * (n_planes + 1), e.g. 30 for 5 planes.
+    Starting a design costs n_planes more (input to the first mask, then through the others).
+    """
+    return n_planes * (n_planes + 1)
+
+
 def smooth_noise(n_px: int, width_px: float, generator: torch.Generator) -> torch.Tensor:
     """Random pattern with features about `width_px` pixels wide, scaled to unit rms."""
     noise = torch.randn(n_px, n_px, generator=generator, dtype=torch.float64)

@@ -1,8 +1,8 @@
-"""The GA design run as an environment for a controller (Stage B1).
+"""The GA design run as an environment for a controller (Stage B).
 
-One episode = one GA design of one problem, T_max iterations, cut into chunks of K iterations.
-Before each chunk the controller picks an `Action`; after it, the environment returns what the
-controller sees (the observation), a reward and whether the episode is over:
+One episode = one GA design of one problem, cut into chunks of K iterations. Before each chunk the
+controller picks an `Action`; after it, the environment returns what the controller sees (the
+observation), a reward and whether the episode is over:
 
     env = MPLCEnv(mplc)
     observation = env.reset(task)
@@ -12,23 +12,29 @@ controller sees (the observation), a reward and whether the episode is over:
 
 An episode of only Action() is exactly the authors' GA (checked by rl/check_env.py).
 
-Reward: how much the padded crosstalk dropped during the chunk, in percentage points. If the
-final crosstalk of a plain-GA run on the same problem is given to `reset`, the last step also
-adds (that baseline - final crosstalk). Padded = measured without FFT wrap-around, so the
-controller gets no credit for light that a real device would lose.
+Budget: every episode gets the design cost of plain GA for `budget_iterations` iterations, in
+propagations. Interventions (kick, WFM sweep, revert) cost propagations too, so a controller that
+uses them gets fewer GA iterations: all comparisons are at equal compute, as the plan requires.
 
-The interface follows Gym (reset / step) without depending on it; an adapter can be added
-when the training library is chosen (Stage B3).
+Reward: ln(crosstalk before the chunk / crosstalk after it), with padded crosstalk (no FFT
+wrap-around, so no credit for light a real device would lose). Over an episode the rewards add up
+to ln(starting crosstalk / final crosstalk), so maximising them means minimising the final
+crosstalk; the logarithm makes a relative gain count the same early and late in the run. If the
+final crosstalk of a plain-GA run on the same problem is given to `reset`, the last step also adds
+ln(that / final crosstalk), so the return is positive exactly when the controller beat plain GA.
+
+The interface follows Gym (reset / step) without depending on it.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
 
 import numpy as np
 import torch
 
 from mplc.algorithms import GAConfig, WFMConfig, run_wfm
-from mplc.ga_stepper import GAStepper
+from mplc.ga_stepper import GAStepper, propagations_per_iteration
 from mplc.optics import MPLC
 from mplc.sorter import SorterMetrics, SorterTask, evaluate_padded
 
@@ -45,7 +51,7 @@ FOCUS_RANGE = (0.0, 3.0)           # as in the plan
 @dataclass
 class EnvConfig:
     chunk_iterations: int = 25      # K: GA iterations between two decisions
-    max_iterations: int = 1500      # T_max: GA iterations per episode (from the instance-variation run)
+    budget_iterations: int = 1500   # T_max: the budget is plain GA's design cost for this many iterations
     kick_amplitude: float = 0.5     # rms of the random phase a kick adds, radians
     kick_width_px: float = 10.0     # size of the kick's features, pixels
     seed: int = 0                   # random numbers of the kicks
@@ -62,16 +68,19 @@ class Action:
     perturbation: str = "none"               # one of PERTURBATIONS, applied before the chunk
 
 
-# What the controller sees, in this order. All numbers are independent of the grid size and
-# of the number of modes and planes, so one controller can work across problem sizes.
+# What the controller sees, in this order. All numbers are independent of the grid size and of
+# the number of modes and planes, so one controller can work across problem sizes.
 OBSERVATION_NAMES = [
-    "crosstalk", "efficiency", "fidelity",                        # now (padded), mode averages
-    "crosstalk_change", "efficiency_change", "fidelity_change",   # during the last chunk
-    "worst_mode_crosstalk", "median_mode_crosstalk", "best_mode_crosstalk",
-    "largest_leak",                                               # largest share of one mode's light in one wrong channel
+    "log_crosstalk", "efficiency", "fidelity",                    # now (padded), mode averages
+    "crosstalk_log_change", "efficiency_change", "fidelity_change",   # during the last chunk
+    "log_worst_mode_crosstalk", "log_median_mode_crosstalk", "log_best_mode_crosstalk",
+    "log_largest_leak",                                           # largest share of one mode's light in one wrong channel
     "log_gradient_size", "gradient_size_spread",                  # over planes: log10 of the mean, log10 of max/min
     "sign_agreement_mean", "sign_agreement_min",                  # over planes; near 0.5 = jittering, near 1 = steady
-    "progress",                                                   # iteration / T_max
+    "gap_to_best",                                                # ln(crosstalk now / best so far); 0 = at the best
+    "steps_since_best",
+    "last_kick", "last_wfm_sweep", "last_revert",                 # 1 if that was the previous intervention
+    "budget_used",                                                # design cost spent / budget
     "log2_step_scale", "beta", "gamma", "focus",                  # current settings (focus -1 = the authors' rule)
 ]
 
@@ -84,7 +93,9 @@ class MPLCEnv:
     def __init__(self, mplc: MPLC, cfg: EnvConfig | None = None):
         self.mplc = mplc
         self.cfg = cfg or EnvConfig()
-        self.ga_cfg = replace(self.cfg.ga, iterations=self.cfg.max_iterations, early_stop=False)
+        self.ga_cfg = replace(self.cfg.ga, iterations=self.cfg.budget_iterations, early_stop=False)
+        self.cost_per_iteration = propagations_per_iteration(mplc.n_planes)
+        self.budget = mplc.n_planes + self.cost_per_iteration * self.cfg.budget_iterations  # plain GA's design cost
 
     def reset(self, task: SorterTask, baseline_crosstalk: float | None = None) -> np.ndarray:
         """Start a new episode on `task` from flat masks."""
@@ -97,22 +108,26 @@ class MPLCEnv:
         self.metrics = self._measure()
         self.previous_metrics = self.metrics
         self.best_crosstalk, self.best_masks = self.metrics.crosstalk, self.ga.masks.clone()
+        self.steps_since_best = 0
+        self.last_perturbation = "none"
         return self._observation()
 
     def step(self, action: Action) -> tuple[np.ndarray, float, bool, dict]:
-        """Apply `action`, run one chunk of GA, and report."""
+        """Apply `action`, run one chunk of GA (shorter if the budget runs out), and report."""
         crosstalk_before = self.metrics.crosstalk
         self._apply(action)
-        self.ga.run(min(self.cfg.chunk_iterations, self.cfg.max_iterations - self.ga.iteration))
+        self.ga.run(min(self.cfg.chunk_iterations, self.iterations_left()))
 
         self.previous_metrics, self.metrics = self.metrics, self._measure()
+        self.steps_since_best += 1
         if self.metrics.crosstalk < self.best_crosstalk:
             self.best_crosstalk, self.best_masks = self.metrics.crosstalk, self.ga.masks.clone()
+            self.steps_since_best = 0
 
-        done = self.ga.iteration >= self.cfg.max_iterations
-        reward = 100 * (crosstalk_before - self.metrics.crosstalk)
+        done = self.iterations_left() == 0
+        reward = math.log(crosstalk_before / self.metrics.crosstalk)
         if done and self.baseline_crosstalk is not None:
-            reward += 100 * (self.baseline_crosstalk - self.metrics.crosstalk)
+            reward += math.log(self.baseline_crosstalk / self.metrics.crosstalk)
 
         info = {
             "iteration": self.ga.iteration,
@@ -122,6 +137,10 @@ class MPLCEnv:
             "best_crosstalk": self.best_crosstalk,
         }
         return self._observation(), reward, done, info
+
+    def iterations_left(self) -> int:
+        """How many GA iterations the remaining budget pays for."""
+        return max(0, (self.budget - self.ga.propagations) // self.cost_per_iteration)
 
     # ------------------------------------------------------------ internals
 
@@ -146,6 +165,7 @@ class MPLCEnv:
             self.ga.set_masks(self.best_masks)
         else:
             raise ValueError(f"unknown perturbation {action.perturbation!r}; expected one of {PERTURBATIONS}")
+        self.last_perturbation = action.perturbation
 
     def _measure(self) -> SorterMetrics:
         """Padded metrics of the current masks. Not counted as design cost; counted in padded_evaluations."""
@@ -159,29 +179,34 @@ class MPLCEnv:
     def observation_dict(self) -> dict[str, float]:
         """The observation with names, for logging and reading."""
         now, before, s = self.metrics, self.previous_metrics, self.ga.settings
-        per_mode = now.crosstalk_per_mode
+        per_mode = now.crosstalk_per_mode.clamp(min=1e-12)
         power = now.power_matrix / now.power_matrix.sum(dim=0, keepdim=True)  # share of each mode's light per channel
-        leaks = power - torch.diag(power.diagonal())
+        leaks = (power - torch.diag(power.diagonal())).clamp(min=1e-12)
         gradient = self.ga.gradient_size.cpu().clamp(min=1e-30)
         agreement = self.ga.sign_agreement.cpu()
 
         values = {
-            "crosstalk": now.crosstalk,
+            "log_crosstalk": math.log10(now.crosstalk),
             "efficiency": now.efficiency,
             "fidelity": now.loc_fidelity,
-            "crosstalk_change": now.crosstalk - before.crosstalk,
+            "crosstalk_log_change": math.log(now.crosstalk / before.crosstalk),
             "efficiency_change": now.efficiency - before.efficiency,
             "fidelity_change": now.loc_fidelity - before.loc_fidelity,
-            "worst_mode_crosstalk": per_mode.max().item(),
-            "median_mode_crosstalk": per_mode.median().item(),
-            "best_mode_crosstalk": per_mode.min().item(),
-            "largest_leak": leaks.max().item(),
+            "log_worst_mode_crosstalk": torch.log10(per_mode.max()).item(),
+            "log_median_mode_crosstalk": torch.log10(per_mode.median()).item(),
+            "log_best_mode_crosstalk": torch.log10(per_mode.min()).item(),
+            "log_largest_leak": torch.log10(leaks.max()).item(),
             "log_gradient_size": torch.log10(gradient.mean()).item(),
             "gradient_size_spread": torch.log10(gradient.max() / gradient.min()).item(),
             "sign_agreement_mean": agreement.mean().item(),
             "sign_agreement_min": agreement.min().item(),
-            "progress": self.ga.iteration / self.cfg.max_iterations,
-            "log2_step_scale": float(np.log2(s.step_scale)),
+            "gap_to_best": math.log(now.crosstalk / self.best_crosstalk),
+            "steps_since_best": float(self.steps_since_best),
+            "last_kick": float(self.last_perturbation == "kick"),
+            "last_wfm_sweep": float(self.last_perturbation == "wfm_sweep"),
+            "last_revert": float(self.last_perturbation == "revert_to_best"),
+            "budget_used": self.ga.propagations / self.budget,
+            "log2_step_scale": math.log2(s.step_scale),
             "beta": s.beta,
             "gamma": s.gamma,
             "focus": -1.0 if s.focus is None else s.focus,

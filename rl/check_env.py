@@ -39,7 +39,7 @@ def main() -> None:
     reference_mplc = MPLC(system, DEVICE, DTYPE)
     masks, history = run_ga(reference_mplc, task, ga_cfg)
 
-    env = MPLCEnv(MPLC(system, DEVICE, DTYPE), EnvConfig(chunk_iterations=CHUNK, max_iterations=ITERATIONS, ga=ga_cfg))
+    env = MPLCEnv(MPLC(system, DEVICE, DTYPE), EnvConfig(chunk_iterations=CHUNK, budget_iterations=ITERATIONS, ga=ga_cfg))
     env.reset(task)
     done, steps = False, 0
     while not done:
@@ -51,13 +51,14 @@ def main() -> None:
         report("masks identical to the authors' GA", torch.equal(masks, env.ga.masks)),
         report("crosstalk trace identical", history.crosstalk == env.ga.history.crosstalk),
         report("design cost identical", history.propagations_total == info["propagations"]),
+        report("the episode used exactly the budget (plain GA's cost)", info["propagations"] == env.budget),
     ]
 
     # 2. Every kind of action, once each, on a short episode.
     actions = [Action(step_change=2.0, beta=3.0, gamma=0.1, focus=1.5)] + [Action(perturbation=p) for p in PERTURBATIONS]
     env.reset(task)
     for action in actions:
-        if env.ga.iteration >= ITERATIONS:
+        if env.iterations_left() == 0:
             env.reset(task)
         observation, reward, _, _ = env.step(action)
         results.append(report(f"action {action} gives a finite observation and reward",
