@@ -72,6 +72,8 @@ Let `H = eprojuser005@132.66.53.160`.
    `ssh -o BatchMode=yes H "mkdir -p mplc_rl/data"`
    `scp -r mplc rl wfm_vs_ga_sorter.py ga_instance_variation.py train_rl_controller.py make_figures.py requirements.txt cluster_job.sbatch H:~/mplc_rl/`
    (add new top-level scripts to this list when they appear)
+   Then `ssh -o BatchMode=yes H "chmod -R u+w mplc_rl/mplc mplc_rl/rl"`: folders can arrive read-only from
+   Windows (OneDrive), and then new files cannot be created in them ("Permission denied", seen 2026-11-25).
    First time only (or if missing on the cluster), the data we use, the 78-mode file (212 MB, built locally
    by `mplc/speckle.py`; building it in a job would also work, from the authors' file):
    `scp data\Total_speckle_sorter_bases.mat H:~/mplc_rl/data/`
