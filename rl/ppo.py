@@ -1,8 +1,7 @@
 """The RL controller: a small actor-critic network trained with PPO (Schulman et al., 2017).
 
   actor   observation -> a probability distribution over actions (the policy)
-  critic  observation -> V, the sum of rewards still expected from here (with discount 1:
-          how much further, in ln(crosstalk), the design will still improve)
+  critic  observation -> V, the sum of rewards still expected from here (see the rewards in rl/env.py)
 
 Training repeats rounds of:
   1. play episodes with the current policy; it samples its actions, so it explores,
@@ -144,14 +143,17 @@ class ObservationNorm:
 # ---------------------------------------------------------------- playing
 
 def play_episode(env: MPLCEnv, task: SorterTask, model: ActorCritic | None = None, norm: ObservationNorm | None = None,
-                 deterministic: bool = False, learn: bool = False) -> dict:
+                 deterministic: bool = False, keep_decisions: bool = False) -> dict:
     """One design of `task`. With model=None it is plain GA (Action() at every decision).
 
-    learn=True updates the observation scaling and keeps what PPO needs for every decision.
-    Returns the per-chunk trace (padded metrics), the settings chosen, and the final result.
+    keep_decisions=True keeps what PPO needs for every decision (observation raw and scaled, action,
+    log-probability, value, reward). The observation scaling is not changed here.
+    Returns the per-pause trace (padded metrics), the settings chosen, and the final result.
     """
     raw = env.reset(task)
-    trace = {"propagations": [env.ga.propagations], "crosstalk": [env.metrics.crosstalk], "efficiency": [env.metrics.efficiency]}
+    worst = env.metrics.crosstalk_per_mode.max().item()
+    trace = {"propagations": [env.ga.propagations], "crosstalk": [env.metrics.crosstalk],
+             "efficiency": [env.metrics.efficiency], "worst_crosstalk": [worst]}
     settings = {"budget_used": [], "step_scale": [], "beta": [], "gamma": [], "focus": [], "perturbation": []}
     steps = []
     done = False
@@ -160,17 +162,16 @@ def play_episode(env: MPLCEnv, task: SorterTask, model: ActorCritic | None = Non
         if model is None:
             action = Action()
         else:
-            if learn:
-                norm.update(raw)
             obs = norm(raw)
             decision = model.act(obs, deterministic)
             action = to_env_action(decision["continuous"], decision["weighting"], decision["intervention"])
 
         budget_used = env.ga.propagations / env.budget
+        raw_before = raw
         raw, reward, done, info = env.step(action)
 
-        if learn:
-            steps.append({"obs": obs, "reward": reward, **decision})
+        if keep_decisions:
+            steps.append({"raw_obs": raw_before, "obs": obs, "reward": reward, **decision})
         s = env.ga.settings
         settings["budget_used"].append(budget_used)
         settings["step_scale"].append(s.step_scale)
@@ -181,6 +182,7 @@ def play_episode(env: MPLCEnv, task: SorterTask, model: ActorCritic | None = Non
         trace["propagations"].append(info["propagations"])
         trace["crosstalk"].append(env.metrics.crosstalk)
         trace["efficiency"].append(env.metrics.efficiency)
+        trace["worst_crosstalk"].append(env.metrics.crosstalk_per_mode.max().item())
 
     final = env.metrics
     return {
@@ -192,7 +194,7 @@ def play_episode(env: MPLCEnv, task: SorterTask, model: ActorCritic | None = Non
             "worst_crosstalk": final.crosstalk_per_mode.max().item(),
             "crosstalk_per_mode": final.crosstalk_per_mode, "efficiency_per_mode": final.efficiency_per_mode,
         },
-        "return": math.log(trace["crosstalk"][0] / final.crosstalk),
+        "return": sum(s["reward"] for s in steps) if keep_decisions else None,
         "interventions": {p: settings["perturbation"].count(p) for p in PERTURBATIONS[1:]},
         "propagations": info["propagations"],
         "iterations": info["iteration"],
@@ -217,13 +219,12 @@ def training_batch(episodes: list[dict], cfg: PPOConfig) -> dict[str, torch.Tens
             running = delta + cfg.discount * cfg.gae_lambda * running
             advantages[t] = running
         for t, s in enumerate(steps):
-            columns["obs"].append(torch.as_tensor(s["obs"]))
-            for k in ("continuous", "weighting", "intervention", "log_prob"):
-                columns[k].append(s[k])
+            for k in ("obs", "continuous", "weighting", "intervention", "log_prob"):
+                columns[k].append(np.asarray(s[k]))
             columns["value"].append(float(values[t]))
             columns["advantage"].append(float(advantages[t]))
             columns["return"].append(float(advantages[t] + values[t]))
-    batch = {k: torch.stack(v) for k, v in columns.items() if k in ("obs", "continuous", "weighting", "intervention", "log_prob")}
+    batch = {k: torch.as_tensor(np.stack(columns[k])) for k in ("obs", "continuous", "weighting", "intervention", "log_prob")}
     batch.update({k: torch.tensor(columns[k], dtype=torch.float32) for k in ("value", "advantage", "return")})
     return batch
 

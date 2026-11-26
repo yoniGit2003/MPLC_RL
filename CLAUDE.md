@@ -22,6 +22,15 @@ Work happens on two PCs, with the folder in OneDrive. See "Working across two PC
   - **Training:** PPO with a small MLP policy (~1e5 params). SAC is the fallback. Curriculum: d 25->55, M 3-5.
   - **Simulator:** differentiable PyTorch angular-spectrum propagation on GPU. GA inner steps and RL rollouts share one code path.
 
+## The research question (set by the user, 2026-11-26)
+- **At the same design cost, can a controller that steers GA produce designs that are at least as good as plain GA on every metric, and better on at least one?** Our method beats GA only if it is >= GA on all metrics; a gain on one metric bought with a loss on another does not count.
+- The metrics (`rl/ga_comparison.py`), each a margin over GA = log-ratio, > 0 means better: final crosstalk, final efficiency, final worst-mode crosstalk, and speed (average over all pauses of ln(C_GA / C) at equal design cost). The **score** of a design is its smallest margin: score >= 0 exactly when it is at least as good as GA on all four.
+- Runs that answer it (`train_rl_controller.py --reward ...`):
+  - `beat_ga`: trained on the score itself (reward = change of the score per chunk, sums to the final score). This is the run that asks the research question.
+  - `crosstalk`: trained on the final crosstalk only (job 1355); it asks the narrower question "can crosstalk be lowered at all?". Its other metrics are only measured.
+  - Both test against plain GA on the same 11 test problems, metric by metric (`test_margins.png`, [test_summary]).
+- Other questions from the list below (transfer across sizes, robustness, ablations) need their own runs later.
+
 ## What RL could improve (the claims we test)
 Final crosstalk is only one of them. The plan (`context/main.pdf`, sections 1.3 and 2.3) names four weaknesses of GA: static hand-tuned hyperparameters, local greedy dynamics (plateaus, poor basins), uniform treatment of modes, and no learning across problem instances. Each improvement below says what RL would change, through which action, how it is measured, and what Stage A has shown so far. All comparisons are at equal forward/backward-pass budget against a tuned vanilla GA, on the padded score.
 
@@ -113,7 +122,13 @@ Final crosstalk is only one of them. The plan (`context/main.pdf`, sections 1.3 
   - `train_rl_controller.py`: plain-GA baseline on the validation problems; training rounds (validation every 5 rounds, best policy kept); test of the best policy vs plain GA vs WFM; figures; resumable (`--resume`). Seeds: 1-10 development, 100-101 validation, 0 + 200-209 test (0 = the authors' original problem, comparable with Stage A), 10000+ training.
   - Default length: 60 rounds x 8 episodes. Estimated time at full size on srvr-1: ~11 min per episode, so ~3.7 days of training + ~4 h validation + ~5 h test, about 4.3 days.
   - Speed of the GPUs (measured on GA at full size): srvr-1 (RTX 5000 Ada) ~0.44 s/iteration, the 2080 Ti nodes (srvr-2, srvr-3) ~0.52 s/iteration, so srvr-1 is only ~20% faster (the FFTs are limited by memory speed, which is similar). srvr-1 has 32 GB, the others 11 GB.
-- Next: run `train_rl_controller.py` on the cluster (upload the 78-mode data file first). Not yet done: the 28x28 circuit anchor (Stage A step 2).
+- Run 1, job 1355 (started 2026-11-25 on srvr-1): reward `crosstalk`, 60 rounds x 8 episodes, ~4.3 days. Folder `outputs/train_rl_controller_2026-11-25_2055_job1355` on the cluster (made before the reward name was in folder names). After 8 rounds its validation was level with plain GA (2.027% vs 2.033%) and it was still exploring.
+  - It runs the code of commit 4a8e96c (loaded at start). Resuming it with the newer code works (missing settings default to the crosstalk reward and 1 worker) but repeats its plain-GA baseline (~25 min), because the newer code also stores GA's curve.
+- Run 2 (2026-11-26): reward `beat_ga`, the research question, on srvr-3 with both GPUs (`--workers 2`): ~52 min per round, ~2.5 days. Job ID in `jobs.log`.
+  - Two-GPU playing (`rl/parallel.py`): one worker process per GPU plays its share of each round's episodes; the PPO update stays in the main process, so the algorithm is unchanged. The observation scaling is updated once per round from all episodes (it was per decision before).
+  - Reference GA during training: plain GA on the 2 validation problems, averaged (problems differ by only ~1%, so one curve stands in for GA on every training problem); validation and test compare against plain GA on the same problem.
+  - The best policy is chosen by the validation score (crosstalk run: the validation crosstalk).
+- Not yet done: the 28x28 circuit anchor (Stage A step 2).
 
 ## Code layout
 - `mplc/optics.py`: SystemConfig, angular-spectrum propagation, and the `MPLC` class (forward/backward passes, Fourier lens to the output plane). It counts "propagations" (all modes across one gap or the lens), the compute unit for comparing methods (later also GA+RL).
@@ -135,10 +150,12 @@ Final crosstalk is only one of them. The plan (`context/main.pdf`, sections 1.3 
 - `analyse_instance_variation.py <run folder>`: reads that folder and writes `analysis.log` (validity, spread, stall points, padded vs unpadded) and `stall_analysis.png`.
 - `cluster_job.sbatch <script>.py [arguments]`: the one Slurm job file for every cluster run (see `CLUSTER.md`).
 - `rl/`: the RL layer, kept separate from the physics in `mplc/`.
-  - `rl/env.py`: `MPLCEnv` (reset(task) / step(Action) -> observation, reward, done, info), `Action` (defaults = change nothing), `EnvConfig` (K=25, budget = plain GA's cost for 1500 iterations), `OBSERVATION_NAMES` (24 numbers, independent of grid size, N and M), reward ln(crosstalk before / after).
+  - `rl/ga_comparison.py`: the yardstick of the research question: `GACurve` (plain GA's metrics against design cost), `MarginTracker` (margins while a design runs), `margins`, `score`.
+  - `rl/env.py`: `MPLCEnv` (reset(task) / step(Action) -> observation, reward, done, info), `Action` (defaults = change nothing), `EnvConfig` (K=25, budget = plain GA's cost for 1500 iterations, reward `crosstalk` or `beat_ga`), `observation_names(reward)` (24 numbers, + 4 margins over GA with `beat_ga`; independent of grid size, N and M). `env.ga_curve` must be set for `beat_ga`.
   - `rl/ppo.py`: the controller network (`ActorCritic`), `ObservationNorm`, `play_episode` (also plain GA with model=None), `training_batch` (GAE), `ppo_update`.
+  - `rl/parallel.py`: `EpisodePlayers`, one worker process per device playing episodes ("plain", "policy", "wfm" jobs) in parallel.
   - `rl/check_env.py`: the B1 acceptance check, `python -m rl.check_env` (tiny, CPU, prints PASS/FAIL).
-- `train_rl_controller.py`: trains the controller and tests it against plain GA and WFM; writes `outputs/train_rl_controller_<date_time>[_job<id>]/` (`run.log` with [training] per round, [validation_baseline], [test_results], [test_summary] (RL vs GA paired: median change, wins, Wilcoxon p; speed; RL vs WFM); `checkpoint.pt` (resume), `policy_best.pt` (the trained controller), `test_<method>_seed<k>.pt`, figures `training_curves.png`, `test_comparison.png`, `test_traces.png`, `policy_behaviour.png`).
+- `train_rl_controller.py --reward beat_ga|crosstalk --workers N`: trains the controller and tests it against plain GA and WFM; writes `outputs/train_rl_controller_<reward>_<date_time>[_job<id>]/` (`run.log` with [validation_baseline], [training] per round incl. margins over GA, [test_results] incl. RL's margins, [test_summary] = the answer: per metric median margin, problems with RL >= GA, Wilcoxon p, and how many problems RL is >= GA on all four; `checkpoint.pt` (resume), `policy_best.pt` (the trained controller), `test_<method>_seed<k>.pt`, figures `test_margins.png` (the answer), `training_curves.png`, `test_comparison.png`, `test_traces.png`, `policy_behaviour.png`).
 - Known notebook-vs-paper differences:
   - The notebook defaults to 3 planes, while the paper anchor uses 5.
   - The notebook updates masks one at a time (sequential), not all at once.

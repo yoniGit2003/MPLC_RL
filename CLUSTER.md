@@ -61,6 +61,8 @@ for each step, then report results.
   `ga_instance_variation_...`). The folder name contains the job ID, so `jobs.log` is enough to find it.
 - Set the job name and time limit at submission (`--job-name=<script name> --time=<limit>`); the file's default
   limit is 6 h. Ask for a realistic limit: the GPUs are shared.
+- Two GPUs in one job (srvr-3 has two 2080 Ti): submit with `--gres=gpu:2 --mem=32G --nodelist=srvr-3` and pass
+  `--workers 2` to `train_rl_controller.py`; Slurm makes the two GPUs visible as cuda:0 and cuda:1.
 - Check a running job is on the GPU: `slurm-<jobid>.out` shows `cuda available: True` and the `device` line of `run.log` names the GPU.
 - Windows line endings break the `.sbatch` on the cluster; the submit command below strips them first.
 - The cluster's `~/mplc_rl` still holds old files from before 2026-11-25 (`run_comparison.py`, `stage_a.sbatch`,

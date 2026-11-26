@@ -16,12 +16,15 @@ Budget: every episode gets the design cost of plain GA for `budget_iterations` i
 propagations. Interventions (kick, WFM sweep, revert) cost propagations too, so a controller that
 uses them gets fewer GA iterations: all comparisons are at equal compute, as the plan requires.
 
-Reward: ln(crosstalk before the chunk / crosstalk after it), with padded crosstalk (no FFT
-wrap-around, so no credit for light a real device would lose). Over an episode the rewards add up
-to ln(starting crosstalk / final crosstalk), so maximising them means minimising the final
-crosstalk; the logarithm makes a relative gain count the same early and late in the run. If the
-final crosstalk of a plain-GA run on the same problem is given to `reset`, the last step also adds
-ln(that / final crosstalk), so the return is positive exactly when the controller beat plain GA.
+Two rewards (EnvConfig.reward), both on padded metrics (no FFT wrap-around, so no credit for light
+a real device would lose), and both adding up over an episode to the quantity they optimise:
+  "crosstalk"  ln(crosstalk before the chunk / after it); sums to ln(start / final crosstalk),
+               so only the final crosstalk is optimised.
+  "beat_ga"    the change of the score over GA (rl/ga_comparison.py: the smallest of the margins in
+               crosstalk, efficiency, worst-mode crosstalk and speed); sums to the final score, which
+               is >= 0 exactly when the design is at least as good as plain GA on all four. Needs
+               `env.ga_curve` (plain GA's metrics against design cost); without it the reward is 0.
+               The agent also sees its four current margins.
 
 The interface follows Gym (reset / step) without depending on it.
 """
@@ -37,6 +40,10 @@ from mplc.algorithms import GAConfig, WFMConfig, run_wfm
 from mplc.ga_stepper import GAStepper, propagations_per_iteration
 from mplc.optics import MPLC
 from mplc.sorter import SorterMetrics, SorterTask, evaluate_padded
+
+from .ga_comparison import METRICS, GACurve, MarginTracker
+
+REWARDS = ("crosstalk", "beat_ga")
 
 PERTURBATIONS = ("none", "kick", "wfm_sweep", "revert_to_best")
 
@@ -55,6 +62,7 @@ class EnvConfig:
     kick_amplitude: float = 0.5     # rms of the random phase a kick adds, radians
     kick_width_px: float = 10.0     # size of the kick's features, pixels
     seed: int = 0                   # random numbers of the kicks
+    reward: str = "crosstalk"       # one of REWARDS
     ga: GAConfig = field(default_factory=lambda: GAConfig(early_stop=False))
 
 
@@ -70,7 +78,7 @@ class Action:
 
 # What the controller sees, in this order. All numbers are independent of the grid size and of
 # the number of modes and planes, so one controller can work across problem sizes.
-OBSERVATION_NAMES = [
+BASE_OBSERVATIONS = [
     "log_crosstalk", "efficiency", "fidelity",                    # now (padded), mode averages
     "crosstalk_log_change", "efficiency_change", "fidelity_change",   # during the last chunk
     "log_worst_mode_crosstalk", "log_median_mode_crosstalk", "log_best_mode_crosstalk",
@@ -83,6 +91,11 @@ OBSERVATION_NAMES = [
     "budget_used",                                                # design cost spent / budget
     "log2_step_scale", "beta", "gamma", "focus",                  # current settings (focus -1 = the authors' rule)
 ]
+MARGIN_OBSERVATIONS = [f"margin_{m}" for m in METRICS]            # with the "beat_ga" reward: where it stands against GA
+
+
+def observation_names(reward: str) -> list[str]:
+    return BASE_OBSERVATIONS + (MARGIN_OBSERVATIONS if reward == "beat_ga" else [])
 
 
 def _clip(x: float, bounds: tuple[float, float]) -> float:
@@ -93,14 +106,19 @@ class MPLCEnv:
     def __init__(self, mplc: MPLC, cfg: EnvConfig | None = None):
         self.mplc = mplc
         self.cfg = cfg or EnvConfig()
+        if self.cfg.reward not in REWARDS:
+            raise ValueError(f"unknown reward {self.cfg.reward!r}; expected one of {REWARDS}")
         self.ga_cfg = replace(self.cfg.ga, iterations=self.cfg.budget_iterations, early_stop=False)
         self.cost_per_iteration = propagations_per_iteration(mplc.n_planes)
         self.budget = mplc.n_planes + self.cost_per_iteration * self.cfg.budget_iterations  # plain GA's design cost
+        self.observation_names = observation_names(self.cfg.reward)
+        self.ga_curve: GACurve | None = None   # plain GA's metrics against design cost, for the "beat_ga" reward
 
-    def reset(self, task: SorterTask, baseline_crosstalk: float | None = None) -> np.ndarray:
+    def reset(self, task: SorterTask) -> np.ndarray:
         """Start a new episode on `task` from flat masks."""
         self.task = task
-        self.baseline_crosstalk = baseline_crosstalk
+        use_margins = self.cfg.reward == "beat_ga" and self.ga_curve is not None
+        self.tracker = MarginTracker(self.ga_curve) if use_margins else None
         self.ga = GAStepper(self.mplc, task, self.ga_cfg)
         self.generator = torch.Generator().manual_seed(self.cfg.seed)
         self.padded_evaluations = 0
@@ -125,9 +143,7 @@ class MPLCEnv:
             self.steps_since_best = 0
 
         done = self.iterations_left() == 0
-        reward = math.log(crosstalk_before / self.metrics.crosstalk)
-        if done and self.baseline_crosstalk is not None:
-            reward += math.log(self.baseline_crosstalk / self.metrics.crosstalk)
+        reward = self._reward(crosstalk_before)
 
         info = {
             "iteration": self.ga.iteration,
@@ -143,6 +159,16 @@ class MPLCEnv:
         return max(0, (self.budget - self.ga.propagations) // self.cost_per_iteration)
 
     # ------------------------------------------------------------ internals
+
+    def _reward(self, crosstalk_before: float) -> float:
+        if self.cfg.reward == "crosstalk":
+            return math.log(crosstalk_before / self.metrics.crosstalk)
+        if self.tracker is None:   # "beat_ga" before plain GA's curve is known (e.g. while playing plain GA itself)
+            return 0.0
+        score_before = self.tracker.score
+        m = self.metrics
+        self.tracker.update(self.ga.propagations, m.crosstalk, m.efficiency, m.crosstalk_per_mode.max().item())
+        return self.tracker.score - score_before
 
     def _apply(self, action: Action) -> None:
         s = self.ga.settings
@@ -211,5 +237,8 @@ class MPLCEnv:
             "gamma": s.gamma,
             "focus": -1.0 if s.focus is None else s.focus,
         }
-        assert list(values) == OBSERVATION_NAMES
+        if self.cfg.reward == "beat_ga":
+            margins = self.tracker.margins if self.tracker else {m: 0.0 for m in METRICS}
+            values.update({f"margin_{m}": margins[m] for m in METRICS})
+        assert list(values) == self.observation_names
         return values
