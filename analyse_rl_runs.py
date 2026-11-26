@@ -35,9 +35,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
-from make_figures import complex_to_rgb
 from mplc.optics import MPLC, SystemConfig
-from mplc.run_log import key_values, now, pct, run_folder, table
+from mplc.run_log import complex_to_rgb, key_values, now, pct, run_folder, table
 from mplc.sorter import BASES_SIZE, DATA_PATH, load_speckle_sorter, propagate_padded, sorter_metrics
 from rl.env import PERTURBATIONS
 from rl.ga_comparison import METRICS, complete_trace, margins_against, score, summary_table, verdict

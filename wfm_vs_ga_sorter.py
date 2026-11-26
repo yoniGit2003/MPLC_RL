@@ -3,7 +3,7 @@
 Everything goes into one folder, outputs/wfm_vs_ga_sorter_<date_time>[_job<slurm id>]/:
   run.log                  every number from the run (nothing is printed to the console)
   <method>_N<n>_M<m>.pt    masks, trace and final metrics of each design
-  *.png                    figures, made at the end by make_figures.py
+  *.png                    figures, made at the end by analyse_wfm_vs_ga_sorter.py
 
 The log has a fixed structure that depends only on the run. It is rewritten after every
 design, so a run that stops early still leaves a valid log of what finished.
@@ -23,7 +23,7 @@ from pathlib import Path
 
 import torch
 
-from make_figures import make_figures
+from analyse_wfm_vs_ga_sorter import make_figures
 from mplc.algorithms import GAConfig, WFMConfig, run_ga, run_wfm
 from mplc.optics import MPLC, SystemConfig
 from mplc.run_log import git_commit, key_values, now, pct, run_folder, synchronize, table

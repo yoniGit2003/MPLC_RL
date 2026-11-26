@@ -1,6 +1,6 @@
 """Figures for a run folder of wfm_vs_ga_sorter.py, built only from its saved .pt files.
 
-    python make_figures.py outputs/<run folder>
+    python analyse_wfm_vs_ga_sorter.py outputs/<run folder>
 
 wfm_vs_ga_sorter.py calls this at the end of a run; rerun it any time to restyle the plots
 without redoing the designs. It writes:
@@ -22,7 +22,9 @@ matplotlib.use("Agg")  # no display on the cluster; figures are only saved
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-from matplotlib.colors import PowerNorm, hsv_to_rgb
+from matplotlib.colors import PowerNorm
+
+from mplc.run_log import complex_to_rgb
 
 # Kupianskyi et al. 2022 (arXiv:2209.11081), Fig. 2(a) and 2(d): average crosstalk in % against the
 # number of modes N, 700x700 px, dz = 50 mm, GA with alpha=1, beta=2, gamma=0. Read off the plot by
@@ -53,13 +55,6 @@ def reference_records(records: list[dict]) -> dict[str, dict]:
     n = max(r["n_modes"] for r in records)
     m = max(r["n_planes"] for r in records if r["n_modes"] == n)
     return {r["method"]: r for r in records if (r["n_modes"], r["n_planes"]) == (n, m)}
-
-
-def complex_to_rgb(z: np.ndarray) -> np.ndarray:
-    """Brightness = amplitude, hue = phase (the paper's colour convention)."""
-    amplitude = np.abs(z) / np.abs(z).max()
-    hue = (np.angle(z) + np.pi) / (2 * np.pi)
-    return hsv_to_rgb(np.stack([hue, np.ones_like(hue), amplitude], axis=-1))
 
 
 def intensity_panel(ax, field: np.ndarray, channels: np.ndarray, title: str) -> None:
@@ -211,5 +206,5 @@ def make_figures(folder: str | Path) -> list[str]:
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("usage: python make_figures.py <run folder>")
+        sys.exit("usage: python analyse_wfm_vs_ga_sorter.py <run folder>")
     make_figures(sys.argv[1])

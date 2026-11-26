@@ -65,14 +65,15 @@ for each step, then report results.
   `--workers 2` to `train_rl_controller.py`; Slurm makes the two GPUs visible as cuda:0 and cuda:1.
 - Check a running job is on the GPU: `slurm-<jobid>.out` shows `cuda available: True` and the `device` line of `run.log` names the GPU.
 - Windows line endings break the `.sbatch` on the cluster; the submit command below strips them first.
-- The cluster's `~/mplc_rl` still holds old files from before 2026-11-25 (`run_comparison.py`, `stage_a.sbatch`,
-  `ga_instance_variation.sbatch`); they are unused.
+- Cleaned on 2026-11-26: only current files remain in `~/mplc_rl`. Exception until job 1514 has started: the
+  cluster keeps commit f744ddf's code (incl. `make_figures.py`, now `analyse_wfm_vs_ga_sorter.py`), because 1514 runs
+  whatever is there when it starts. After it starts: upload the current code and `rm make_figures.py`.
 
 ## The workflow (VPN on; run from the local project root)
 Let `H = eprojuser005@132.66.53.160`.
 1. Upload the code (every time): the `mplc` and `rl` packages, every top-level script, `requirements.txt` and the job file:
    `ssh -o BatchMode=yes H "mkdir -p mplc_rl/data"`
-   `scp -r mplc rl wfm_vs_ga_sorter.py ga_instance_variation.py train_rl_controller.py make_figures.py requirements.txt cluster_job.sbatch H:~/mplc_rl/`
+   `scp -r mplc rl wfm_vs_ga_sorter.py analyse_wfm_vs_ga_sorter.py ga_instance_variation.py train_rl_controller.py requirements.txt cluster_job.sbatch cluster_gpu_check.sh H:~/mplc_rl/`
    (add new top-level scripts to this list when they appear)
    Then `ssh -o BatchMode=yes H "chmod -R u+w mplc_rl/mplc mplc_rl/rl"`: folders can arrive read-only from
    Windows (OneDrive), and then new files cannot be created in them ("Permission denied", seen 2026-11-25).
@@ -84,8 +85,8 @@ Let `H = eprojuser005@132.66.53.160`.
    line if no GPU node is up or all are busy, then submit anyway (Slurm queues the job).
    **The user prefers the strongest free GPU:** if srvr-1 (RTX 5000 Ada, 32 GB) is idle, submit with
    `--nodelist=srvr-1`; otherwise let Slurm choose. Since srvr-1 once had a broken driver, check it first with a
-   2-minute test that runs PyTorch on it (an `srun -w srvr-1 --gres=gpu:1 -t 2` that prints
-   `torch.cuda.is_available()` and does one FFT; send it as a script file, PowerShell quoting breaks inline Python).
+   2-minute test that runs PyTorch on it: `ssh -o BatchMode=yes H "cd mplc_rl && bash cluster_gpu_check.sh srvr-1"`
+   (it must print `cuda: True` and an FFT result).
    Worked on 2026-11-25 (driver 595.99, job 1350).
 3. Submit, passing the local commit (the cluster copy has no git). Commit local changes first, so the
    commit really matches the uploaded code:

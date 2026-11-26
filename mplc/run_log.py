@@ -1,5 +1,5 @@
-"""Small helpers shared by the experiment scripts: the run folder, the git commit, and
-the plain-text tables of run.log.
+"""Small helpers shared by the experiment scripts: the run folder, the git commit, the
+plain-text tables of run.log, and the colour picture of a complex field.
 
 A run writes everything into one folder, outputs/<run name>_<date_time>[_job<slurm id>]/,
 and describes itself in a fixed-structure run.log (sections like [run], [results]).
@@ -11,7 +11,9 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
 import torch
+from matplotlib.colors import hsv_to_rgb
 
 
 def git_commit() -> str:
@@ -63,3 +65,10 @@ def key_values(pairs: dict) -> list[str]:
     """Aligned `key  value` lines."""
     width = max(len(k) for k in pairs)
     return [f"{k.ljust(width)}  {v}" for k, v in pairs.items()]
+
+
+def complex_to_rgb(z: np.ndarray) -> np.ndarray:
+    """A complex field as a picture: brightness = amplitude, hue = phase (the paper's colour convention)."""
+    amplitude = np.abs(z) / np.abs(z).max()
+    hue = (np.angle(z) + np.pi) / (2 * np.pi)
+    return hsv_to_rgb(np.stack([hue, np.ones_like(hue), amplitude], axis=-1))
