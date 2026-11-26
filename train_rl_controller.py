@@ -59,13 +59,12 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-from scipy.stats import wilcoxon
 
 from mplc.optics import SystemConfig
 from mplc.run_log import git_commit, key_values, now, pct, run_folder, table
 from mplc.sorter import DATA_PATH
 from rl.env import PERTURBATIONS, REWARDS, EnvConfig, observation_names
-from rl.ga_comparison import METRICS, GACurve, margins, score
+from rl.ga_comparison import METRICS, GACurve, margins, margins_against, score, summary_table, verdict
 from rl.parallel import EpisodePlayers
 from rl.ppo import ActorCritic, ObservationNorm, PPOConfig, ppo_update, training_batch
 
@@ -112,7 +111,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--episodes-per-round", type=int, default=8)
     p.add_argument("--validate-every", type=int, default=5)
     p.add_argument("--validation-seeds", type=int, nargs="+", default=[100, 101])
-    p.add_argument("--test-seeds", type=int, nargs="+", default=[0] + list(range(200, 210)))
+    p.add_argument("--test-seeds", type=int, nargs="+", default=None,
+                   help="default: 0 and 200-209; with --resume, the test problems to (also) run, e.g. 0 200-229 for 30")
     p.add_argument("--seed", type=int, default=0, help="network initialisation and action sampling")
     p.add_argument("--single", action="store_true", help="complex64 instead of complex128 (halves memory)")
     p.add_argument("--device", choices=["cuda", "cpu"], default="cuda" if torch.cuda.is_available() else "cpu")
@@ -120,11 +120,6 @@ def parse_args() -> argparse.Namespace:
 
 
 # ---------------------------------------------------------------- comparing with GA
-
-def margins_against(record: dict, ga_record: dict) -> dict[str, float]:
-    """A design's margins over plain GA on the same problem."""
-    return margins(record["trace"], GACurve.from_trace(ga_record["trace"]))
-
 
 def mean_margins(records: list[dict], ga: GACurve) -> dict[str, float]:
     per_design = [margins(r["trace"], ga) for r in records]
@@ -171,21 +166,9 @@ def test_summary(test: dict) -> list[str]:
     if not seeds:
         return ["(no test problem finished for all methods yet)"]
     per_problem = [margins_against(test[s]["rl"], test[s]["ga"]) for s in seeds]
-    rows = []
-    for name in [*METRICS, "score"]:
-        values = np.array([score(m) if name == "score" else m[name] for m in per_problem])
-        p = wilcoxon(values).pvalue if len(values) > 1 and np.any(values != 0) else float("nan")
-        rows.append([name, f"{np.median(values):+.4f}", f"{values.min():+.4f}", f"{values.max():+.4f}",
-                     f"{(values >= 0).sum()}/{len(values)}", f"{p:.3g}"])
-    lines = table(["rl margin over ga", "median", "min", "max", "problems_rl_>=_ga", "wilcoxon_p"], rows)
-
-    better_on_all = sum(score(m) >= 0 for m in per_problem)
-    strictly = sum(score(m) >= 0 and max(m.values()) > 0 for m in per_problem)
+    lines = table(*summary_table(per_problem)) + [""] + ["rl " + line for line in verdict(per_problem)]
     wfm = [test[s]["rl"]["final"]["crosstalk"] / test[s]["wfm"]["final"]["crosstalk"] for s in seeds]
-    lines += ["",
-              f"rl at least as good as plain GA on all four metrics: {better_on_all}/{len(seeds)} test problems",
-              f"... and better on at least one of them: {strictly}/{len(seeds)}",
-              "(wilcoxon_p: two-sided signed-rank test of the margins against 0; the plan's threshold is p < 0.01)",
+    lines += ["(wilcoxon_p: two-sided signed-rank test of the margins against 0; the plan's threshold is p < 0.01)",
               f"rl crosstalk / wfm crosstalk: median {np.median(wfm):.3f}"]
     return lines
 
@@ -351,10 +334,13 @@ def main() -> None:
         checkpoint = torch.load(folder / "checkpoint.pt", weights_only=True)
         saved = {"reward": "crosstalk", "workers": 1, **checkpoint["state"]["args"]}   # runs before --reward existed
         args = {**saved, "rounds": cli.rounds, "device": cli.device, "workers": cli.workers}
+        if cli.test_seeds is not None:   # e.g. more test problems for a finished run; finished ones are reused
+            args["test_seeds"] = sorted(set(saved["test_seeds"]) | set(cli.test_seeds))
     else:
         folder = run_folder(cli.out_root, f"{RUN_NAME}_{cli.reward}")
         checkpoint = None
         args = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(cli).items() if k != "resume"}
+        args["test_seeds"] = cli.test_seeds or [0] + list(range(200, 210))
     log_path = folder / "run.log"
     torch.manual_seed(args["seed"])
 

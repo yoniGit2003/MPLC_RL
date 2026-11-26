@@ -197,7 +197,13 @@ def _padded_simulator(cfg: SystemConfig, device: torch.device, dtype: torch.dtyp
 
 @torch.no_grad()
 def evaluate_padded(mplc: MPLC, masks: torch.Tensor, task: SorterTask, pad: int = 200) -> SorterMetrics:
-    """Evaluate masks on a larger grid so FFT wrap-around cannot flatter the result.
+    """Evaluate masks on a larger grid so FFT wrap-around cannot flatter the result."""
+    return sorter_metrics(propagate_padded(mplc, masks, task, pad), task)
+
+
+@torch.no_grad()
+def propagate_padded(mplc: MPLC, masks: torch.Tensor, task: SorterTask, pad: int = 200) -> torch.Tensor:
+    """Output-plane fields of all input modes, without FFT wrap-around.
 
     FFT propagation is periodic: light leaving one edge of the grid re-enters from the
     opposite edge. Zero-padding the fields and masks by `pad` pixels per side removes
@@ -213,7 +219,7 @@ def evaluate_padded(mplc: MPLC, masks: torch.Tensor, task: SorterTask, pad: int 
 
     field = field[..., pad:pad + n, pad:pad + n]  # crop first: the Fourier lens rescales the field if the grid size differs
     psi = mplc.to_output_plane(field, masks[-1])
-    return sorter_metrics(psi, task)
+    return psi
 
 
 # ---------------------------------------------------------------- trace

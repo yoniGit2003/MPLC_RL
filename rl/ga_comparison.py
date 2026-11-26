@@ -90,3 +90,44 @@ def margins(trace: dict, ga: GACurve) -> dict[str, float]:
 def score(m: dict[str, float]) -> float:
     """The smallest margin: >= 0 exactly when the design is at least as good as GA on every metric."""
     return min(m[k] for k in METRICS)
+
+
+# ---------------------------------------------------------------- finished designs (test records)
+
+def complete_trace(record: dict) -> dict:
+    """The record's trace with worst-mode crosstalk at every pause.
+
+    Runs before 2026-11-26 (job 1355) recorded the worst mode only at the end. Only the final value
+    enters the margins, so it is used at every pause.
+    """
+    trace = dict(record["trace"])
+    if "worst_crosstalk" not in trace:
+        trace["worst_crosstalk"] = [record["final"]["worst_crosstalk"]] * len(trace["crosstalk"])
+    return trace
+
+
+def margins_against(record: dict, ga_record: dict) -> dict[str, float]:
+    """A finished design's margins over plain GA on the same problem."""
+    return margins(complete_trace(record), GACurve.from_trace(complete_trace(ga_record)))
+
+
+def summary_table(per_problem: list[dict[str, float]]) -> tuple[list[str], list[list[str]]]:
+    """Per metric (and the score): median, min and max margin over GA, on how many problems it is >= 0,
+    and a two-sided Wilcoxon signed-rank test of the margins against 0 (the plan asks for p < 0.01)."""
+    from scipy.stats import wilcoxon
+
+    rows = []
+    for name in [*METRICS, "score"]:
+        values = np.array([score(m) if name == "score" else m[name] for m in per_problem])
+        p = wilcoxon(values).pvalue if len(values) > 1 and np.any(values != 0) else float("nan")
+        rows.append([name, f"{np.median(values):+.4f}", f"{values.min():+.4f}", f"{values.max():+.4f}",
+                     f"{(values >= 0).sum()}/{len(values)}", f"{p:.3g}"])
+    return ["margin over ga", "median", "min", "max", "problems_>=_ga", "wilcoxon_p"], rows
+
+
+def verdict(per_problem: list[dict[str, float]]) -> list[str]:
+    """The research question, problem by problem."""
+    at_least = sum(score(m) >= 0 for m in per_problem)
+    better = sum(score(m) >= 0 and max(m.values()) > 0 for m in per_problem)
+    return [f"at least as good as plain GA on all four metrics: {at_least}/{len(per_problem)} problems",
+            f"... and better on at least one of them: {better}/{len(per_problem)}"]
