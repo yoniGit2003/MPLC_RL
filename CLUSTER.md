@@ -70,11 +70,11 @@ for each step, then report results.
   do not upload code that differs from the commit it was submitted with. A running job is safe: it imports all
   our code at start-up (checked for job 1355's commit 4a8e96c).
 - When deleting or renaming a file locally, also `rm` it on the cluster (scp only adds files).
-- **Pending until job 1721 has started (2026-11-29):** the cluster still holds commit ca44a06's code in the OLD layout
-  (top-level scripts, `cluster_job.sbatch`, `cluster_gpu_check.sh`), and 1721 needs exactly that. Do not upload
-  anything before 1721 is RUNNING. Afterwards: upload the new layout (step 1) and remove the old files:
-  `rm wfm_vs_ga_sorter.py analyse_wfm_vs_ga_sorter.py ga_instance_variation.py train_rl_controller.py cluster_job.sbatch cluster_gpu_check.sh`.
-  Resuming 1721 later (e.g. more test problems) works with the new code.
+- Done on 2026-11-30, once 1721 was running: `~/mplc_rl` holds the new layout (`experiments/`, `cluster/`) and the old
+  top-level scripts were removed. Job 1721 keeps running the code it started with (ca44a06), as Slurm jobs do.
+- **A second folder, `~/mplc_rl_next`,** holds the same new code with `data` and `.venv` symlinked to `~/mplc_rl`'s.
+  It exists only because job 1748 was submitted from there while 1721 was still pending and needed the old code.
+  Delete it once job 1748 has finished and its results are downloaded; submit everything else from `~/mplc_rl`.
 
 ## The workflow (VPN on; run from the local project root)
 Let `H = eprojuser005@132.66.53.160`.

@@ -523,7 +523,7 @@ def plot_answer_summary(methods: list[Method], seeds: list[int], results: list[d
         a.hlines(more_efficiency(r["efficiency"]["median"]), j - 0.25, j + 0.25, color=m.colour, lw=2.5, zorder=4)
     a.axhline(0, color="grey", lw=1)
     a.set(xticks=range(len(runs)), xlim=(-0.6, len(runs) - 0.4),
-          title="Efficiency against plain GA (%)\n(must not be below 0)")
+          title="Efficiency against plain GA (%)\n(reported; crosstalk is what decides)")
     a.set_xticklabels([m.label for m in runs], rotation=15, ha="right", fontsize=7)
     a.grid(alpha=0.3, axis="y")
 

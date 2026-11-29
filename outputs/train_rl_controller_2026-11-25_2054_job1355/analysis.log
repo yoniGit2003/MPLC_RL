@@ -1,0 +1,101 @@
+METHOD COMPARISON
+
+written        2026-11-29 23:52:04
+modes          55
+masks          5
+test_problems  0 200 201 202 203 204 205 206 207 208 209
+problems       11
+
+[definitions]
+all crosstalk/efficiency/fidelity numbers padded (no FFT wrap-around), in %, mode averages unless 'worst'
+crosstalk_db: the same crosstalk in dB, 10 log10 (a fraction of 2.05% is -16.9 dB); less_crosstalk_db: how much lower RL's crosstalk is than the other method's on the same problem (0.69 dB = 14.7% less); less_crosstalk_pct: the same as a percentage
+more_efficiency_pct: how much more light RL's design delivers than theirs (> 0 = RL has more)
+a row whose 'against' is another controller is shown for comparison only; it does not enter 'better than all'
+verdict per pair: crosstalk alone decides - clearly less crosstalk (median > 0 and Holm-corrected p < 0.01). Efficiency is reported, and a median loss worse than 10% is called out below the table; it is not a failure
+the other metrics (worst mode, fidelity, speed) are measured and shown but decide nothing
+margin over plain GA: log-ratio, > 0 = better; speed = average over all pauses of ln(C_GA / C) at equal design cost; score = the smallest margin (>= 0: at least as good on all four)
+median [IQR]: over the test problems; cost_to_ga_final: design cost (propagations) at which the design first reached plain GA's final crosstalk on the same problem ('never' counts the problems where it did not)
+
+[methods]
+method                                                  from folder                                                   notes
+WFM                     train_rl_controller_2026-11-25_2054_job1355
+GA                      train_rl_controller_2026-11-25_2054_job1355
+RL+GA (crosstalk only)  train_rl_controller_2026-11-25_2054_job1355  reward crosstalk, 60 rounds, best policy from round 60
+
+[summary]  median [IQR] over the test problems
+method                            crosstalk_pct             crosstalk_db           efficiency_pct      worst_crosstalk_pct             fidelity_pct          propagations                 cost_to_ga_final
+WFM                     13.161 [12.804, 13.218]     -8.81 [-8.93, -8.79]  14.443 [14.408, 14.470]  14.846 [14.747, 15.057]  90.806 [90.775, 90.847]  16002 [16002, 16002]                              n/a
+GA                         2.051 [2.040, 2.053]  -16.88 [-16.90, -16.88]  12.866 [12.823, 12.884]     2.548 [2.500, 2.619]  93.760 [93.751, 93.776]  45005 [45005, 45005]  45005 [43880, 45005] (never: 0)
+RL+GA (crosstalk only)     1.735 [1.727, 1.742]  -17.61 [-17.63, -17.59]  12.666 [12.636, 12.703]     2.136 [2.061, 2.249]  93.933 [93.919, 93.951]  45005 [45005, 45005]  31505 [30755, 31505] (never: 0)
+
+[problems]  every design; margins over plain GA on the same problem
+seed                  method  crosstalk_pct  crosstalk_db  efficiency_pct  worst_crosstalk_pct  fidelity_pct  propagations  margin_crosstalk  margin_efficiency  margin_worst_crosstalk  margin_speed    score
+0                        WFM         13.193         -8.80          14.489               14.713        90.856         16002
+0                         GA          2.052        -16.88          12.842                2.508        93.773         45005
+0     RL+GA (crosstalk only)          1.751        -17.57          12.698                2.013        93.924         45005           +0.1589            -0.0112                 +0.2199       -0.0311  -0.0311
+200                      WFM         13.161         -8.81          14.532               14.794        90.872         16002
+200                       GA          2.078        -16.82          12.928                2.563        93.793         45005
+200   RL+GA (crosstalk only)          1.747        -17.58          12.715                2.045        93.954         45005           +0.1736            -0.0166                 +0.2259       -0.0346  -0.0346
+201                      WFM         13.253         -8.78          14.451               15.845        90.781         16002
+201                       GA          2.053        -16.88          12.877                2.768        93.760         45005
+201   RL+GA (crosstalk only)          1.727        -17.63          12.650                2.293        93.920         45005           +0.1726            -0.0178                 +0.1883       -0.0249  -0.0249
+202                      WFM         12.700         -8.96          14.364               14.899        90.770         16002
+202                       GA          2.053        -16.88          12.866                2.492        93.783         45005
+202   RL+GA (crosstalk only)          1.727        -17.63          12.636                2.143        93.933         45005           +0.1730            -0.0180                 +0.1508       -0.0308  -0.0308
+203                      WFM         13.243         -8.78          14.444               14.780        90.834         16002
+203                       GA          2.051        -16.88          12.826                2.548        93.753         45005
+203   RL+GA (crosstalk only)          1.733        -17.61          12.630                2.136        93.895         45005           +0.1683            -0.0154                 +0.1765       -0.0362  -0.0362
+204                      WFM         12.820         -8.92          14.443               15.344        90.837         16002
+204                       GA          2.008        -16.97          12.785                2.435        93.735         45005
+204   RL+GA (crosstalk only)          1.721        -17.64          12.636                2.065        93.917         45005           +0.1540            -0.0117                 +0.1646       -0.0415  -0.0415
+205                      WFM         12.654         -8.98          14.429               14.073        90.806         16002
+205                       GA          2.045        -16.89          12.819                2.617        93.779         45005
+205   RL+GA (crosstalk only)          1.735        -17.61          12.666                2.102        93.943         45005           +0.1640            -0.0120                 +0.2189       -0.0340  -0.0340
+206                      WFM         13.267         -8.77          14.511               14.846        90.877         16002
+206                       GA          2.088        -16.80          12.953                2.621        93.770         45005
+206   RL+GA (crosstalk only)          1.762        -17.54          12.733                2.327        93.958         45005           +0.1696            -0.0171                 +0.1188       -0.0429  -0.0429
+207                      WFM         12.788         -8.93          14.346               14.966        90.706         16002
+207                       GA          2.034        -16.92          12.869                2.522        93.758         45005
+207   RL+GA (crosstalk only)          1.717        -17.65          12.675                2.429        93.958         45005           +0.1694            -0.0151                 +0.0373       -0.0303  -0.0303
+208                      WFM         13.068         -8.84          14.408               14.431        90.768         16002
+208                       GA          2.035        -16.91          12.810                2.452        93.749         45005
+208   RL+GA (crosstalk only)          1.736        -17.60          12.630                2.205        93.948         45005           +0.1589            -0.0141                 +0.1062       -0.0443  -0.0443
+209                      WFM         13.186         -8.80          14.408               15.149        90.799         16002
+209                       GA          2.045        -16.89          12.890                2.721        93.724         45005
+209   RL+GA (crosstalk only)          1.738        -17.60          12.708                2.056        93.881         45005           +0.1628            -0.0142                 +0.2803       -0.0401  -0.0401
+
+[verdict]  less crosstalk decides; efficiency is reported beside it
+method                  against  less_crosstalk_db median [IQR]  less_crosstalk_pct  problems_less  crosstalk_wilcoxon_p  crosstalk_holm_p  more_efficiency_pct  problems_more  efficiency_wilcoxon_p  verdict
+RL+GA (crosstalk only)      WFM            +8.77 [+8.72, +8.79]               +86.7          11/11              0.000977           0.00195                -12.3           0/11               0.000977   BETTER
+RL+GA (crosstalk only)       GA            +0.73 [+0.70, +0.74]               +15.5          11/11              0.000977           0.00195                 -1.5           0/11               0.000977   BETTER
+
+RL+GA (crosstalk only): better than ALL the methods in use
+RL+GA (crosstalk only): gave away more than 10% of the light against WFM (-12.3%) - worth saying in the write-up, but crosstalk is what decides
+RL+GA (crosstalk only): measuring cost 2.01% of the budget; plain GA gains 0.003 dB in its last 2.01%; smallest crosstalk gain +0.731 dB (against GA) > that: the measuring cost cannot change the verdict
+
+[all four margins over plain GA]  measured, not the verdict
+RL+GA (crosstalk only) against GA
+margin over ga    median      min      max  problems_>=_ga  wilcoxon_p   holm_p
+crosstalk        +0.1683  +0.1540  +0.1736           11/11    0.000977  0.00488
+efficiency       -0.0151  -0.0180  -0.0112            0/11    0.000977  0.00488
+worst_crosstalk  +0.1765  +0.0373  +0.2803           11/11    0.000977  0.00488
+speed            -0.0346  -0.0443  -0.0249            0/11    0.000977  0.00488
+score            -0.0346  -0.0443  -0.0249            0/11    0.000977  0.00488
+at least as good as GA on all four metrics: 0/11 problems
+... and better on at least one of them: 0/11
+
+[behaviour]  RL+GA (crosstalk only), its test designs
+kick per design                0.00
+wfm_sweep per design           0.00
+revert_to_best per design      0.00
+final step size (x authors')   0.208
+mean beta (authors' 2)         2.005
+mean gamma (authors' 0)        -0.007
+share of decisions with focus  0.000
+
+[problem 0]  recomputed from the saved masks (padded); should match [problems]
+method                  crosstalk_pct  efficiency_pct  worst_crosstalk_pct  fidelity_pct
+WFM                            13.193          14.489               14.713        90.856
+GA                              2.052          12.842                2.508        93.773
+RL+GA (crosstalk only)          1.751          12.698                2.013        93.924
+

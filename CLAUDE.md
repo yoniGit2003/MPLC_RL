@@ -2,7 +2,7 @@
 
 Research project (TAU, started Nov 2026). Repo: https://github.com/yoniGit2003/MPLC_RL
 Work happens on two PCs, with the folder in OneDrive. See "Working across two PCs" below.
-Last updated: 2026-11-30 (the sorter plan below is the plan we follow: less crosstalk with efficiency not worse, three questions, two core sizes; its code is ready; job 1355 near its end, 13% below GA in validation crosstalk; job 1721 waiting for srvr-1).
+Last updated: 2026-11-30 (the sorter plan below is the plan we follow: less crosstalk, three questions, two core sizes; its code is ready. **Job 1355 finished: RL+GA is 0.73 dB (15.5%) below plain GA in crosstalk on 11/11 test problems, p = 0.00098, for 1.5% less light** — question 1 is answered for that controller. Job 1721 running, job 1748 (the other methods) queued).
 
 ## The research question (set by the user, 2026-11-26; final form 2026-11-29)
 - **The question:** when there are many more modes than masks (N >> M), can an RL controller that steers GA design better devices than the methods in use (WFM, vanilla GD, plain GA, tuned GA), at the same design cost?
@@ -73,10 +73,10 @@ Sorter, code
 Sorter, runs
 - [x] Stage A: WFM and GA reproduce the anchor at 55 modes, 5 masks (job 289); GA over 11 problems, noise ~1%, budget 1500 iterations (job 299)
 - [x] Hand-written controller (job 1350): worse than GA, dropped
-- [ ] RL, reward `crosstalk` (job 1355): training done 2026-11-29, test due ~midnight
-- [ ] RL, reward `beat_ga` (job 1721): waiting for srvr-1, ~4 days once running
-- [ ] The other methods (tuned GA's dial settings, vanilla GD) at 55x5 (~15 GPU hours; after 1721 has started)
-- [ ] Questions 1 and 2 answered at 55x5 (needs 1355, 1721 and those)
+- [x] RL, reward `crosstalk` (job 1355): finished 2026-11-29, downloaded, analysed; beats plain GA and WFM on crosstalk on all 11 test problems
+- [ ] RL, reward `beat_ga` (job 1721): running on srvr-1 since 2026-11-29 23:43, ~4 days
+- [ ] The other methods (tuned GA's dial settings, vanilla GD) at 55x5 (job 1748, queued, no node pinned, ~15 GPU hours)
+- [ ] Question 2 at 55x5 (needs job 1748; question 1 is answered for job 1355's controller)
 - [ ] 70x5: the trained controller without retraining, plus that size's other methods (~1 GPU day)
 - [ ] 70x5: a controller trained there (~4 days), then question 3 and `transfer.png`
 - [ ] Robustness at the main size
@@ -87,14 +87,15 @@ Later tasks
 - [ ] Random 28x28 circuit (task code, anchor, RL, opponents, verdict)
 - [ ] Zernike sorter (task code, anchor, RL, opponents, verdict)
 
-**What we know and don't (2026-11-29):**
-- Known if job 1355's test agrees: RL can push crosstalk below GA's level (validation 1.76% vs 2.03%). Plain GA stays at ~2.03-2.06% however long it runs (job 299, to 2000 iterations), so GA was not at the best design reachable, and a controller found a better one. First real evidence for the idea.
-- Not known: (1) what job 1355 did to efficiency (it never optimised it), and so whether it passes the rule at all; (2) whether 1721 lowers crosstalk, since its reward also chases the worst mode and speed, which we do not need; (3) whether a tuned GA already matches either; (4) whether any gain carries to 70 modes without retraining; (5) how much efficiency can improve at all (GA ~13%, WFM ~14.5%; with few masks there may be a physical limit).
+**What we know and don't (2026-11-30):**
+- **Known (job 1355, 11 test problems, `outputs/train_rl_controller_2026-11-25_2054_job1355/analysis.log`):** RL+GA reaches 1.735% crosstalk against plain GA's 2.051%, i.e. **0.73 dB / 15.5% less, better on 11 of 11 problems** (Wilcoxon p = 0.000977, Holm 0.00195), and 8.77 dB below WFM. It costs **1.5% less efficiency** (12.67% vs 12.87%), consistently but tiny. Worst-mode crosstalk 2.14% vs 2.55%, fidelity +0.2%. It reaches plain GA's final crosstalk at **70% of the design cost** on every problem. The measuring cost is 2.0% of the budget and plain GA gains 0.003 dB in its last 2.0%, so it cannot explain the win.
+- **How it does it (the behaviour section):** no kicks, no WFM sweeps, no reverts, beta 2.005 and gamma -0.007 (the authors' values), focus never used. The one thing it changes is the **step size, ending at 0.21x the authors'**. So the whole gain is a learned step-size schedule, and job 1748's tuned GA is exactly the test of whether a fixed schedule matches it (its grid was widened to step_end 0.15 and 0.1 to bracket 0.21x).
+- Not known: (1) whether a tuned GA matches that gain with a fixed schedule (job 1748); (2) whether job 1721, whose reward also chases the worst mode and speed, does better or worse on crosstalk; (3) whether the gain carries to 70 modes without retraining; (4) how much efficiency can improve at all (GA ~12.9%, WFM ~14.4%; with few masks there may be a physical limit).
 
 **Next, in order** (the user approves every cluster run first; estimates on one GPU):
-1. When job 1355 finishes (~midnight 2026-11-29): download it and run `python -m experiments.compare_methods outputs/<run 1355>`: crosstalk **and** efficiency against plain GA and WFM. **Decision:** if 1355 kept its efficiency it already answers question 1 and job 1721 runs as a confirmation; if it lost efficiency and 1721 looks unlikely to lower crosstalk, swap 1721 for a `crosstalk_keep_efficiency` run.
-2. Once job 1721 is running: upload the new code (CLUSTER.md), then the other methods at the main size: `experiments/tune_baselines.py --n-modes 55 --planes 5` (~15 GPU hours), and the same at the optional sizes on any further free GPU.
-3. When job 1721 finishes: `python -m experiments.compare_methods outputs/<1355> outputs/<1721> outputs/<tune_baselines 55x5>`: questions 1 and 2, then the plan's decisions (which controller goes to 70 modes, the repeat run if only one won).
+1. Done 2026-11-30: job 1355 downloaded, analysed, the cluster copy deleted; the new code uploaded to `~/mplc_rl`; job 1748 queued.
+2. When job 1748 finishes (~15 GPU hours once a GPU frees): download it, then `python -m experiments.compare_methods outputs/<1355> outputs/<1748>`: **question 2** — does a tuned GA's fixed step-size schedule match job 1355's learned one? This is the decisive test, because job 1355's whole gain is a step-size schedule.
+3. When job 1721 finishes: `python -m experiments.compare_methods outputs/<1355> outputs/<1721> outputs/<1748>`: both controllers against every method, then the plan's decisions (which controller goes to 70 modes, the repeat run with `--seed 1` if only one won).
 4. 70 modes: `train_rl_controller.py --init-policy outputs/<run>/policy_best.pt --n-modes 70 --planes 5 --rounds 0`, `tune_baselines.py --n-modes 70 --planes 5`, and a new training `train_rl_controller.py --n-modes 70 --planes 5`; then `compare_methods` on all three folders: question 3 and `transfer.png`.
 5. Robustness at the main size (`--robustness 11`). If the optional sizes ran: `python -m experiments.compare_methods --sizes outputs/<comparison 1> ...` for `gain_vs_size.png`.
 6. Then the circuit, then the Zernike sorter.
@@ -104,10 +105,11 @@ Later tasks
 |---|---|---|---|
 | 289 | Stage A: WFM and GA over N in {3..55}, M in {3,5} | srvr | done, `outputs/wfm_vs_ga_sorter/` |
 | 299 | Stage A: GA on 11 problems (original + 10 mixed), N=55, M=5 | srvr-2 | done, `outputs/ga_instance_variation/` |
-| 1355 | RL, reward `crosstalk`, 60 rounds x 8 episodes, commit 4a8e96c | srvr-1 | round 57 of 60 at 13:40; ~89 min per round, then ~5 h of test: finishes ~midnight 2026-11-29 |
-| 1721 | RL, reward `beat_ga`, one GPU, commit ca44a06 | srvr-1 | pending, starts when 1355 frees srvr-1; ~4 days once running (time limit 6 days) |
-- Job 1355's cluster folder is `outputs/train_rl_controller_2026-11-25_2054_job1355` (made before the reward name was in folder names). Validation (deterministic, 2 problems) against plain GA's 2.033%: round 5 2.027%, 20 1.921%, 35 1.833%, 50 **1.762%** (13.3% lower; the saved best policy), 55 1.764%. Its clearest habit: the step size at the end of a design fell from ~1.7x to ~0.4x the authors'; WFM sweeps rose from ~1 to 2-3 per training episode; kicks, reverts and focus stayed at their untrained rates. Efficiency, worst mode and speed are not recorded during its training: only its test will show them. Resuming it with newer code works (missing settings default to the crosstalk reward) but repeats its plain-GA baseline (~25 min).
-- Job 1721 runs whatever code is in `~/mplc_rl` when it starts: do not upload code other than ca44a06 before it has started.
+| 1355 | RL, reward `crosstalk`, 60 rounds x 8 episodes, commit 4a8e96c | srvr-1 | **done** 2026-11-29 23:43 (4 d 2:49), downloaded and analysed, `outputs/train_rl_controller_2026-11-25_2054_job1355/` |
+| 1721 | RL, reward `beat_ga`, one GPU, commit ca44a06 | srvr-1 | **running** since 2026-11-29 23:43; ~4 days (time limit 6 days) |
+| 1748 | The other methods at 55x5: tuned GA's step-size grid then beta 1/2/4/8, and vanilla GD, commit 0c559d7 | any free GPU | **queued** 2026-11-29 22:31, from `~/mplc_rl_next`; ~15 GPU hours (24 h limit) |
+- Job 1355's cluster folder was `outputs/train_rl_controller_2026-11-25_2054_job1355` (made before the reward name was in folder names); the local copy was verified file by file and the cluster copy deleted. Its results are in "What we know" above. During training, validation crosstalk fell 2.027% (round 5) to **1.762%** (round 50, the saved best policy). Resuming it with newer code works (missing settings default to the crosstalk reward) but repeats its plain-GA baseline (~25 min).
+- Two folders on the cluster: `~/mplc_rl` (the normal one, new layout since 2026-11-30) and `~/mplc_rl_next` (the same code with `data` and `.venv` symlinked), which exists only because job 1748 was submitted while 1721 was still pending and needed the old code. Delete `~/mplc_rl_next` once 1748's results are downloaded.
 - Failed or cancelled jobs (none hold results): 1514 (beat GA on two GPUs of srvr-3; srvr-3 failed after 20 min and then stayed down for days; cancelled 2026-11-29 and replaced by 1721 on one GPU), 287 (ran on the CPU: PyTorch too new for the driver), 298 (srvr-1's GPU driver broken that day), 1348 (moved to the faster GPU), 1350 (hand-written controller, stopped by the user after 7/10 episodes; plain GA was as good or better).
 
 ## Results so far

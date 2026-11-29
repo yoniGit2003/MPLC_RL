@@ -49,7 +49,9 @@ from rl.designs import DesignPlayer, design_job
 from rl.env import GASchedule
 
 RUN_NAME = "tune_baselines"
-STEP_ENDS = [1.0, 0.7, 0.5, 0.35, 0.25]   # 1.0 = the authors' constant step; job 1355's controller ended at ~0.4x
+STEP_ENDS = [1.0, 0.7, 0.5, 0.35, 0.25, 0.15, 0.1]   # 1.0 = the authors' constant step. Job 1355's controller
+# ended its designs at 0.21x the authors' step, so a fixed schedule must be allowed at least that low to be a
+# fair competitor: the grid brackets it on both sides.
 LEARNING_RATES = [0.01, 0.03, 0.1]        # Adam, radians per step
 DIAL_BETAS = [1.0, 2.0, 4.0, 8.0]         # the authors' 2; smaller = more light, more crosstalk
 DEFAULT_TEST_SEEDS = [0] + list(range(200, 210))
