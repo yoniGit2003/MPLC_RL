@@ -4,8 +4,12 @@ Research project (TAU, started Nov 2026). Repo: https://github.com/yoniGit2003/M
 Work happens on two PCs, with the folder in OneDrive. See "Working across two PCs" below.
 Last updated: 2026-11-29 (job 1355 near its end, 13% below GA on validation; beat-GA run is now job 1721 on one GPU, waiting for srvr-1).
 
-## The research question (set by the user, 2026-11-26)
-- **At the same design cost, can a controller that steers GA produce designs that are at least as good as plain GA on every metric, and better on at least one?** Our method beats GA only if it is >= GA on all metrics; a gain on one metric bought with a loss on another does not count.
+## The research question (set by the user, 2026-11-26; sharpened 2026-11-29)
+- **The goal:** in the hard regime of many modes and few masks (N >> M), can an RL controller that steers GA beat the methods in use (WFM, plain GA, tuned GA, possibly plain gradient descent such as Adam) at the same design cost?
+- **Why this regime:** with many masks (M >~ N) even WFM is nearly perfect, so there is nothing to win there. With N >> M, the paper's GA is much better than WFM in crosstalk, but its efficiency is low (~13%) and it was not judged on much else. We build on GA (a good algorithm) instead of replacing it.
+- **"Beat", strictly, per design and against plain GA: at the same design cost, at least as good on every metric and better on at least one.** A gain on one metric bought with a loss on another does not count.
+- **"The methods in use":** WFM and the authors' GA are done. Missing: a **tuned GA** (the plan compares against tuned GA, not the authors' defaults; if RL's gain is only "a smaller step late in the run", a fixed schedule might match it, and then RL was not needed), and **plain gradient descent / Adam** (optional: the plan cites it as not better than GA in this regime, but a reviewer may ask).
+- **"The regime":** so far one point, N=55 and M=5, chosen because the paper's results exist there. A claim about the regime needs several points (e.g. M in {3, 4, 5}, N in {28, 55, 78}), each with its own GA baseline; RL either trained per size or tested for transfer.
 - The metrics (`rl/ga_comparison.py`), each a margin over GA = log-ratio, > 0 means better: final crosstalk, final efficiency, final worst-mode crosstalk, and speed (average over all pauses of ln(C_GA / C) at equal design cost). The **score** of a design is its smallest margin: score >= 0 exactly when it is at least as good as GA on all four.
 - Runs (`train_rl_controller.py --reward ...`), both tested against plain GA on the same 11 test problems, metric by metric:
   - `beat_ga`: trained on the score itself (reward = change of the score per chunk; sums to the final score). This is the run that asks the research question (job 1721).
@@ -20,13 +24,21 @@ Last updated: 2026-11-29 (job 1355 near its end, 13% below GA on validation; bea
 | A | 3 GA over many problems, fix T_max | done for N=55, M=5 (job 299) |
 | B controller | 1 environment around GA | done (`rl/env.py`, `rl/check_env.py` passes) |
 | B | 2 train PPO | running: job 1355 (crosstalk), job 1721 (beat GA, waiting for srvr-1) |
-| C evaluation | tasks, 30 test problems, statistics, robustness | not started |
+| B | 2 hand-written controller | one simple version tried (job 1350), worse than GA, dropped |
+| B | 3 ablations by action group | not started |
+| C evaluation | tuned-GA baseline, more points of the regime, 30 test problems, statistics, robustness, other tasks | not started |
 
-**Next:**
+**What we know and don't (2026-11-29):**
+- Known if job 1355's test agrees: RL can push crosstalk below GA's level (validation 1.76% vs 2.03%). Plain GA stays at ~2.03-2.06% however long it runs (job 299, to 2000 iterations), so GA was not at the best design reachable, and a controller found a better one. First real evidence for the idea; still below the plan's 25% (C1).
+- Not known: (1) what job 1355 did to efficiency and the worst mode (it never optimised them); (2) whether RL beats GA on all metrics at once (only job 1721 answers this); (3) whether a tuned GA does as well; (4) whether it holds at other points of the regime; (5) how much efficiency can improve at all: GA ~13%, WFM ~14.5%, and with few masks there may be a physical limit.
+
+**Next, in order:**
 1. When job 1355 finishes (~midnight 2026-11-29): download it and run `python analyse_rl_runs.py outputs/<run 1355>`: does the crosstalk gain hold on the test problems, and what happened to efficiency and the worst mode?
-2. When job 1721 finishes too: `python analyse_rl_runs.py outputs/<run 1355> outputs/<run 1721>` (local, CPU, ~1-2 min) puts both runs next to GA and WFM, scored the same way, with all figures.
-3. Proposed to the user (2026-11-29), not decided: a "tuned GA" baseline (e.g. a step size that shrinks over time, other gamma), chosen on non-test problems, since the plan compares against tuned GA and job 1355's clearest habit is shrinking the step. Then more points of the many-modes/few-masks regime (e.g. M in {3,4,5}, N in {28,55,78}).
-4. If useful, add test problems to reach the plan's 30: `train_rl_controller.py --resume outputs/<run> --test-seeds 0 200 ... 229` (finished test designs are reused; ~19 x 2 designs x ~13 min on one GPU per run).
+2. Job 1721 (the research question) runs on srvr-1 after 1355, ~4 days. Then `python analyse_rl_runs.py outputs/<run 1355> outputs/<run 1721>` (local, CPU, ~1-2 min) puts both runs next to GA and WFM, scored the same way, with all figures.
+3. While 1721 runs: a **tuned-GA baseline** (fixed schedules such as a step size that shrinks over time, other beta/gamma), chosen on development problems (seeds 1-10), then run on the same test problems as RL. A few GPU hours.
+4. **Cover the regime:** pick a few (N, M) points with N >> M; for each, check plain GA struggles there, then train per size or test transfer of a trained policy (plan's C4).
+5. The plan's evaluation: 30 test problems per point (`train_rl_controller.py --resume outputs/<run> --test-seeds 0 200 ... 229`; finished test designs are reused; ~19 x 2 designs x ~13 min per run), Wilcoxon with Holm, ablations, robustness (C5: +-1 px misalignment, 8-bit phase).
+6. Later, if time allows: the 28x28 optical circuit, plain gradient descent (Adam) as a further baseline.
 
 ### The runs
 | Job | What | Where | State (2026-11-29) |
@@ -62,6 +74,7 @@ Last updated: 2026-11-29 (job 1355 near its end, 13% below GA on validation; bea
 - 2026-11-25: train directly at 55 modes and 5 planes (no curriculum). Plan changes judged necessary: reward ln(crosstalk before / after) per chunk (same objective, but late gains visible); episodes end on plain GA's design budget (45,005 propagations at 5 planes), so interventions are paid for; no bonus against GA during training.
 - 2026-11-26: the research question above; the `beat_ga` reward; prefer the strongest free GPU; never exclude a node by default, check availability before each submission.
 - 2026-11-26: the 28x28 circuit anchor is not done for now.
+- 2026-11-29: the goal is stated for the whole N >> M regime against the methods in use (see the research question); one GPU per training run (two-GPU code removed, srvr-3 unreliable); the beat-GA run is job 1721 on srvr-1.
 - Environment choices the plan left open (revisit if needed): only beta and gamma are knobs (alpha = 1; the sign update only sees ratios); step changes multiply (per decision in [0.5, 2], total in [1/32, 32]); focus k weights modes by crosstalk_n ** k (None = the authors' efficiency equalisation); the kick hits the plane with the smallest gradient (rms 0.5 rad, ~10 px features); "wfm_sweep" = one WFM iteration from the current masks; the padded measurement after each chunk is not design cost but is counted in `padded_evaluations` (how to charge it is open for Stage C).
 
 ## The project
