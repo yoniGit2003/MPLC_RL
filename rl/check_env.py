@@ -4,7 +4,8 @@
      the same masks, the same trace and the same design cost.
   2. A GA schedule with the authors' values (the tuned-GA baseline's starting point) is that same GA.
   3. Every kind of action runs and gives a finite observation.
-  4. Vanilla GD costs 2 x planes propagations per iteration and lowers the crosstalk.
+  4. Every reward adds up over an episode to what it optimises, and each trace records every metric.
+  5. Vanilla GD costs 2 x planes propagations per iteration and lowers the crosstalk.
 
     python -m rl.check_env
 
@@ -20,7 +21,8 @@ from mplc.gradient_descent import GDConfig, GDStepper, gd_propagations_per_itera
 from mplc.optics import MPLC, SystemConfig
 from mplc.sorter import DATA_PATH, evaluate_padded, load_speckle_sorter, make_instance
 from rl.designs import play_episode
-from rl.env import PERTURBATIONS, Action, EnvConfig, GASchedule, MPLCEnv
+from rl.env import PERTURBATIONS, REWARD_METRICS, Action, EnvConfig, GASchedule, MPLCEnv
+from rl.ga_comparison import GACurve, margins, score
 
 # A tiny problem: 6 modes on the stored 400 px bases, 3 planes. The chunks (25) do not line up
 # with GA's evaluations (every 10) or with the episode length (60), on purpose.
@@ -73,7 +75,37 @@ def main() -> None:
         results.append(report(f"action {action} gives a finite observation and reward",
                               bool(np.isfinite(observation).all()) and np.isfinite(reward)))
 
-    # 4. Vanilla GD.
+    # 4. The rewards: each episode's rewards add up to the quantity that reward optimises, and the
+    #    trace records every metric at every pause.
+    plain = play_episode(env, task)
+    ga_curve = GACurve.from_trace(plain["trace"])
+    results.append(report("the trace records crosstalk, efficiency, the worst mode and fidelity at every pause",
+                          all(len(plain["trace"][k]) == len(plain["trace"]["propagations"])
+                              for k in ("crosstalk", "efficiency", "worst_crosstalk", "fidelity"))))
+    results.append(report(f"the measuring cost is recorded ({plain['padded_evaluations']} measurements)",
+                          plain["padded_evaluations"] == len(plain["trace"]["propagations"])))
+    schedule = GASchedule(step_end=0.5)   # not plain GA, so the margins are not all 0
+    schedule_trace = play_episode(env, task, schedule=schedule)["trace"]
+    for reward, metrics in REWARD_METRICS.items():
+        reward_env = MPLCEnv(MPLC(system, DEVICE, DTYPE),
+                             EnvConfig(chunk_iterations=CHUNK, budget_iterations=ITERATIONS, ga=ga_cfg, reward=reward))
+        reward_env.ga_curve = ga_curve
+        reward_env.reset(task)
+        total, done = 0.0, False
+        while not done:
+            _, step_reward, done, _ = reward_env.step(schedule.action(reward_env))
+            total += step_reward
+        if metrics:
+            expected = score(margins(schedule_trace, ga_curve), metrics)
+            name = f"reward {reward}: the episode's rewards add up to the score over {', '.join(metrics)}"
+        else:
+            expected = float(np.log(schedule_trace["crosstalk"][0] / schedule_trace["crosstalk"][-1]))
+            name = f"reward {reward}: the episode's rewards add up to ln(start / final crosstalk)"
+        results.append(report(f"{name} ({total:+.4f} vs {expected:+.4f})", abs(total - expected) < 1e-6))
+        results.append(report(f"reward {reward}: the controller sees {len(reward_env.observation_names)} numbers",
+                              len(reward_env.observation_names) == 24 + len(metrics)))
+
+    # 5. Vanilla GD.
     gd_mplc = MPLC(system, DEVICE, DTYPE)
     gd = GDStepper(gd_mplc, task, GDConfig())
     cost_before = gd.propagations

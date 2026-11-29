@@ -2,50 +2,59 @@
 
 Research project (TAU, started Nov 2026). Repo: https://github.com/yoniGit2003/MPLC_RL
 Work happens on two PCs, with the folder in OneDrive. See "Working across two PCs" below.
-Last updated: 2026-11-29 (the sorter plan below is the plan we follow; its code is ready; job 1355 near its end, 13% below GA on validation; beat-GA run is job 1721, waiting for srvr-1).
+Last updated: 2026-11-30 (the sorter plan below is the plan we follow: less crosstalk with efficiency not worse, three questions, two core sizes; its code is ready; job 1355 near its end, 13% below GA in validation crosstalk; job 1721 waiting for srvr-1).
 
 ## The research question (set by the user, 2026-11-26; final form 2026-11-29)
 - **The question:** when there are many more modes than masks (N >> M), can an RL controller that steers GA design better devices than the methods in use (WFM, vanilla GD, plain GA, tuned GA), at the same design cost?
 - **Why this regime:** with many masks (M >~ N) even WFM is nearly perfect, so there is nothing to win there. With N >> M, the paper's GA is much better than WFM in crosstalk, but its efficiency is low (~13%). We build on GA (a good algorithm) instead of replacing it.
-- **The physical problem decides what "better" means.** Every task has a quality number (crosstalk, fidelity, leakage) and a light number (efficiency) that trade against each other, and GA has a dial that trades them. RL+GA is better when its design lies beyond what the other methods reach at the same light, including every setting of GA's dial ("the opponents' line", defined in the sorter plan). Being much better at one thing counts, but only if no opponent could buy it by turning a dial.
-- **Also reported (the user's strict form), not the verdict:** better than plain GA on every metric at once (the `score` of `rl/ga_comparison.py` >= 0).
+- **The physical problem decides what "better" means.** For a sorter (the user's supervisor, 2026-11-30): **crosstalk is priority one and decides on its own**; raising efficiency, or at least not hurting it, is a bonus. A small efficiency loss is not a failure; the log only calls out a median loss worse than 10%. Everything else (worst mode, fidelity, speed) is measured and shown but decides nothing. Each later task gets its own leading number in the same shape.
+- **Crosstalk is given in dB as well as %** (10 log10 of the fraction; 2.05% = -16.9 dB), and a gain as both (0.69 dB = 14.7% less). Percentages of a percentage are hard to read; dB is what an optics reader expects.
+- **Also reported, not the verdict:** all four margins over plain GA (`rl/ga_comparison.py`: crosstalk, efficiency, worst mode, speed; score >= 0 = at least as good on all four).
 - **Three tasks, one after the other:**
   1. **Speckle sorter** (the authors' task): the plan below. Being worked on.
-  2. **Random 28x28 circuit** (the authors' "speckle mode transformer", 5 masks): quality = output fidelity (matrix fidelity f_M reported too), light = efficiency, GA's dial = gamma. The authors reached fidelity 0.96 only by giving up most of the light (their Fig. 3e); in quantum optics with n photons the success rate goes like efficiency^n. Anchor first (WFM ~0.58, GA ~0.96). Its plan is written like the sorter's when it starts.
-  3. **Zernike sorter** (the authors' device, 36 modes = the first 8 rows of our triangle, 5 masks; uses named in their paper: super-resolution microscopy, exoplanet detection): one mode is very bright, so quality = leakage of the bright mode into the other channels (dB), light = efficiency, GA's dial = beta. Anchor first (their Fig. 6b, read by eye: WFM ~19%, GA a few %). Its plan is written like the sorter's when it starts.
+  2. **Random 28x28 circuit** (the authors' "speckle mode transformer", 5 masks): higher output fidelity (matrix fidelity f_M reported too) with efficiency not worse. The authors reached fidelity 0.96 only by giving up most of the light (their Fig. 3e); in quantum optics with n photons the success rate goes like efficiency^n. Anchor first (WFM ~0.58, GA ~0.96). Its plan is written like the sorter's when it starts.
+  3. **Zernike sorter** (the authors' device, 36 modes = the first 8 rows of our triangle, 5 masks; uses named in their paper: super-resolution microscopy, exoplanet detection): one mode is very bright, so less leakage of that mode into the other channels (dB) with efficiency not worse. Anchor first (their Fig. 6b, read by eye: WFM ~19%, GA a few %). Its plan is written like the sorter's when it starts.
   - Not done: the OAM sorter of the original plan (same kind of "better" as the speckle sorter; its competitors are analytic designs); LG/HG sorters (the paper calls them unusually easy with few masks).
 
 ## The sorter plan
-**Outcome: two answers.** (1) At each of 5 sizes: is RL+GA's sorter better than the best of the other methods, and by how much? (2) Across sizes: as the problem gets harder, does RL help more, less, or not at all?
+**Three questions, each with one answer and one figure:**
+1. **Did RL improve GA?** RL+GA against plain GA, at 55 modes and 5 masks.
+2. **Is it better than everything else in use?** RL+GA against WFM, vanilla GD and tuned GA, same size. Tuned GA is the one that rules out "you just did not tune GA properly".
+3. **Does one controller work on another problem, or must it be retrained?** At 70 modes and 5 masks: the controller trained at 55 modes used as it is, against one trained there from scratch (the supervisor asked for this comparison explicitly, so the new training is a planned run, not a fallback).
 
-**Sizes** (one thing changed at a time from the main size): 28, **55** and 78 modes with 5 masks; 55 modes with 4 and 3 masks. Same budget everywhere: plain GA's cost for 1500 iterations. 11 test problems at each size, the same for every method: seed 0 (the first N modes, unmixed; at 55 exactly the authors' problem) and 200-209. No tuning or training on them.
+**The verdict ("better"), per pair of methods on the common test problems:**
+- **crosstalk margin** = ln(their crosstalk / RL's), reported in dB (`db_gain`) and as % less; **efficiency margin** = ln(RL's efficiency / theirs), reported as % more light. Both padded and final.
+- **Better = clearly less crosstalk:** median crosstalk margin > 0 and Wilcoxon signed-rank p < 0.01, Holm-corrected over the comparisons in that section. **Better than all** = that against every method in use (another controller is compared too, for transfer, but is not one of them). If the raw crosstalk p is between 0.001 and 0.01, that size alone goes to 30 test problems.
+- **Efficiency is reported, not a condition.** A median loss worse than `EFFICIENCY_FLAG` (10%) is called out under the table, to be said in the write-up; it does not overturn a crosstalk win.
+- Measured and shown everywhere but deciding nothing: worst-mode crosstalk, fidelity, speed (cost to reach plain GA's final crosstalk), and all four margins over plain GA.
+- RL's measuring cost: RL measures the padded design after every chunk (~60 per design, `padded_evaluations`), not charged to its budget. Check: that cost as a fraction X of the budget (each measurement = (M+1) propagations on the padded grid), against how much plain GA gains in its last X of iterations. If RL's smallest crosstalk margin is larger, the verdict stands; otherwise the other methods are rerun with that extra budget.
 
-**The verdict ("better"):**
-- Every finished design is a dot: efficiency (light) and crosstalk, padded.
-- The opponents' line, per test problem: the dots of WFM, vanilla GD, plain GA and tuned GA at its 4 dial settings; keep the ones no other dot beats on both numbers, joined by straight lines in (efficiency, ln crosstalk). Below the efficiency of the leftmost kept dot the line is flat at that dot's crosstalk (it has more light and less crosstalk).
-- RL's margin on a problem = ln(line's crosstalk at RL's efficiency / RL's crosstalk); > 0 means RL is below the line. If RL's efficiency is beyond every opponent dot, GA gets one more dial setting on that side (smaller beta = more light) so the line reaches it.
-- At each size: Wilcoxon signed-rank on the 11 margins (two-sided), yes when p < 0.01 after Holm (over the RL runs compared at that size; in `gain_vs_size.png` over every size and RL run in it) and the median margin is > 0; the size of the gain = the median margin, given as % less crosstalk (the original plan hoped for 25%). If the raw p is between 0.001 and 0.01, that size alone goes to 30 test problems.
-- Reported beside it, not the verdict: the strict check against plain GA (all four margins), the worst detector, speed (cost to reach plain GA's final crosstalk).
-- RL's measuring cost: RL measures the padded design after every chunk (60 per design), not charged to its budget. Check: the measuring cost as a fraction X of the budget, and how much plain GA gains in its last X of iterations (its own trace). If RL's median margin is larger, the verdict stands; otherwise the opponents are rerun with that extra budget.
+**Sizes.** Core: **55 modes, 5 masks** (questions 1 and 2) and **70 modes, 5 masks** (question 3). Extras, only if GPUs are free and without retraining: 28x5, 78x5, 55x4, 55x3 (~1 GPU day each) — they widen the claim over the N >> M regime but no question depends on them. Same budget everywhere: plain GA's cost for 1500 iterations. 11 test problems at each size, the same for every method: seed 0 (the first N modes, unmixed; at 55 exactly the authors' problem) and 200-209. No tuning or training on them.
 
-**The opponents, each at its fair best (per size):**
+**The methods, each at its fair best (per size):**
 - WFM: as is. Plain GA: the authors' settings.
-- Tuned GA (`tune_baselines.py`): the step-size schedule (step falls to x step_end by the end, step_end in {0.7, 0.5, 0.35, 0.25}) with the lowest mean final crosstalk on development problems 1, 2; then that schedule at the dial beta in {1, 2, 4, 8} (authors: 2; gamma 0) on the test problems: 4 dots.
-- Vanilla GD: learning rate in {0.01, 0.03, 0.1} with the lowest mean final crosstalk on development problems 1, 2; then the test problems: 1 dot.
+- Tuned GA (`tune_baselines.py`): the step-size schedule (step falls to x step_end by the end, step_end in {1, 0.7, 0.5, 0.35, 0.25}) with the lowest mean final crosstalk on development problems 1, 2; then that schedule at beta in {1, 2, 4, 8} (authors: 2; gamma 0) on the test problems, so the crosstalk/efficiency trade-off is covered and RL cannot win by simply sitting elsewhere on it.
+- Vanilla GD: learning rate in {0.01, 0.03, 0.1}, chosen the same way, then the test problems.
 
 **RL:**
-- Main size: job 1355 (reward `crosstalk`) and job 1721 (reward `beat_ga`), two dots.
-- Other sizes: the one of the two with the larger median margin at the main size, without retraining (`train_rl_controller.py --init-policy <policy_best.pt> --n-modes N --planes M --rounds 0`; also plays plain GA and WFM there). Where it does not win, a network trained at that size (~4 days each, hardest first, two at a time if two GPUs are free). The answer says which: "one network works everywhere" (strongest) or "needs its own training".
-- Not luck: if only one of 1355 and 1721 wins at the main size, it is trained again with `--seed 1`; the win is claimed only if that run wins too.
-- If neither wins at the main size: train one network at 55 modes, 3 masks (the most room). A win there = "RL helps only when it is very hard"; a loss = the sorter's answer is no, explained with the behaviour figures. Tasks 2 and 3 go ahead either way.
+- `crosstalk_keep_efficiency` is the reward that matches the rule: the smaller of the crosstalk and efficiency margins over plain GA, so crosstalk is pushed with efficiency as a floor. It is the default of `train_rl_controller.py`.
+- At the main size we already have job 1355 (`crosstalk`) and job 1721 (`beat_ga`). Both are judged by the rule above. A `crosstalk_keep_efficiency` run is submitted only if those two do not answer question 1 (see "If something breaks").
+- At 70 modes: the better of the controllers we have, without retraining (`--init-policy <policy_best.pt> --n-modes 70 --planes 5 --rounds 0`; it also plays plain GA and WFM there), and a new training at that size. `transfer.png` puts them side by side: "one controller transfers" (strongest), "needs its own training", or "RL does not help there".
+- Not luck: if exactly one controller wins at the main size, it is trained again with `--seed 1`; the win is claimed only if that run wins too.
 
-**Extra checks, main size only:** robustness (`compare_methods.py --robustness 11`: 8-bit phase, +-1 px shifts, verdict redone); what RL did (`controller_behaviour.png`).
+**Extra checks, main size only:** robustness (`compare_methods.py --robustness 11`: 8-bit phase, +-1 px shifts, every method with the same error, the verdict redone); what RL did (`controller_behaviour.png`).
 
-**Figures:** per size, from `compare_methods.py`: `crosstalk_vs_light.png` (the answer: all dots and the line), `final_metrics.png`, `answer_margins.png` (strict check), `trends_during_design.png`, `training_progress.png`, `controller_behaviour.png`, `problem_overview.png`, `masks_compared.png`, `outputs_compared.png`, `crosstalk_matrices.png`, and `robustness.png` at the main size. Across sizes: `gain_vs_size.png` (median margin with its spread against size, easy to hard; marked where yes). `answer_vs_tuned_ga.png` goes (tuned GA is in the line).
+**The outputs.** Deciding: the numbers of `analysis.log` ([summary] per method and [verdict] per pair), `crosstalk_vs_light.png` (less crosstalk than each method, the efficiency change, and every problem's crosstalk against efficiency), `final_metrics.png`, and `transfer.png` for question 3. Supporting: `trends_during_design.png`, `training_progress.png`, `controller_behaviour.png`, `answer_margins.png` (all four margins over plain GA), `crosstalk_matrices.png` (bright diagonal on a dark background; RL's background should be visibly darker), `outputs_compared.png`, `masks_compared.png`, `problem_overview.png`, `robustness.png`. Across sizes: `gain_vs_size.png`.
 
-**Not done for the sorter:** the regime map (job 289 and the paper's Fig. 2 already show GA worsening with N/M; the 5 sizes give GA where we test), ablations by action group (tuned GA's line already asks whether a fixed schedule is enough), the hand-written controller.
+**Everything is recorded, not just crosstalk:** every design's trace holds crosstalk, efficiency, worst-mode crosstalk and fidelity at every pause, plus the settings chosen, the interventions, the measuring cost and the masks; training rounds record all four metrics for the training and the validation designs, with plain GA's level beside them.
 
-**If something breaks:** a failed GPU or job is rerun unchanged; if GA is still improving at the end of the budget at some size, that is reported and the budget stays the same for all.
+**Not done for the sorter:** the regime map (job 289 and the paper's Fig. 2 already show GA worsening with N/M), ablations by action group (tuned GA already asks whether a fixed schedule is enough), the hand-written controller.
+
+**If something breaks:**
+- A failed GPU or job is rerun unchanged.
+- If GA is still improving at the end of the budget at some size, that is reported and the budget stays the same for all.
+- If neither 1355 nor 1721 answers question 1 (1355 lost efficiency, 1721 did not lower crosstalk), one `crosstalk_keep_efficiency` run at the main size is submitted (~4 days).
+- If RL loses at the main size even then, the sorter's answer is no, explained with the behaviour figures; tasks 2 and 3 still go ahead.
 
 ## Progress checklist
 Tick an item as soon as it is done, and say "code ready" vs "run" apart: code that exists but has not run is not a result.
@@ -55,8 +64,10 @@ Sorter, code
 - [x] Environment around GA, "do nothing" = the authors' GA exactly (`rl/check_env.py` passes)
 - [x] PPO controller and training script (one GPU), testing at another size without retraining (`--init-policy ... --rounds 0`), a second training with `--seed`
 - [x] Vanilla GD, tuned-GA schedules, robustness test, Wilcoxon and Holm
-- [x] `tune_baselines.py`: step size and GD chosen by lowest crosstalk, then GA's dial settings on the test problems (`--betas` adds one); checked tiny
-- [x] `compare_methods.py`: the opponents' line and verdict (`crosstalk_vs_light.png`, analysis.log, `comparison.pt`), the measuring-cost check, robustness verdict, one size per comparison, `--sizes` for `gain_vs_size.png`; checked tiny
+- [x] `tune_baselines.py`: step size and GD chosen by lowest crosstalk, then GA's dial settings on the test problems (`--betas` adds one)
+- [x] `compare_methods.py`: the two-number verdict per pair (`crosstalk_vs_light.png`, analysis.log, `comparison.pt`), `transfer.png`, the measuring-cost check, robustness verdict, one size per comparison, `--sizes` for `gain_vs_size.png`
+- [x] Reward `crosstalk_keep_efficiency` (the rule itself), the script's default
+- [x] Every metric recorded: fidelity in every trace, the measuring cost, all four metrics per training round and per validation
 - [x] `--no-early-stop` removed from `wfm_vs_ga_sorter.py` (only the dropped regime map used it)
 
 Sorter, runs
@@ -64,12 +75,13 @@ Sorter, runs
 - [x] Hand-written controller (job 1350): worse than GA, dropped
 - [ ] RL, reward `crosstalk` (job 1355): training done 2026-11-29, test due ~midnight
 - [ ] RL, reward `beat_ga` (job 1721): waiting for srvr-1, ~4 days once running
-- [ ] Opponents (tuned GA's 4 dial settings, vanilla GD) at the 5 sizes (~60 GPU hours; one job per size; after 1721 has started)
-- [ ] Verdict at the main size (needs 1355, 1721, the opponents)
-- [ ] RL at the other 4 sizes without retraining (~15 GPU hours)
-- [ ] Only if needed: networks trained at other sizes, the repeat with `--seed 1`, 30 test problems at a borderline size
+- [ ] The other methods (tuned GA's dial settings, vanilla GD) at 55x5 (~15 GPU hours; after 1721 has started)
+- [ ] Questions 1 and 2 answered at 55x5 (needs 1355, 1721 and those)
+- [ ] 70x5: the trained controller without retraining, plus that size's other methods (~1 GPU day)
+- [ ] 70x5: a controller trained there (~4 days), then question 3 and `transfer.png`
 - [ ] Robustness at the main size
-- [ ] `gain_vs_size.png` and the sorter's answer
+- [ ] Only if needed: a `crosstalk_keep_efficiency` run, the repeat with `--seed 1`, 30 test problems at a borderline size
+- [ ] Optional if GPUs are free: 28x5, 78x5, 55x4, 55x3 without retraining, then `gain_vs_size.png`
 
 Later tasks
 - [ ] Random 28x28 circuit (task code, anchor, RL, opponents, verdict)
@@ -77,14 +89,14 @@ Later tasks
 
 **What we know and don't (2026-11-29):**
 - Known if job 1355's test agrees: RL can push crosstalk below GA's level (validation 1.76% vs 2.03%). Plain GA stays at ~2.03-2.06% however long it runs (job 299, to 2000 iterations), so GA was not at the best design reachable, and a controller found a better one. First real evidence for the idea.
-- Not known: (1) what job 1355 did to efficiency (it never optimised it), so whether it is below the opponents' line; (2) whether 1721 is; (3) whether a tuned GA's line already reaches it; (4) whether it holds at the other sizes; (5) how much efficiency can improve at all (GA ~13%, WFM ~14.5%; with few masks there may be a physical limit).
+- Not known: (1) what job 1355 did to efficiency (it never optimised it), and so whether it passes the rule at all; (2) whether 1721 lowers crosstalk, since its reward also chases the worst mode and speed, which we do not need; (3) whether a tuned GA already matches either; (4) whether any gain carries to 70 modes without retraining; (5) how much efficiency can improve at all (GA ~13%, WFM ~14.5%; with few masks there may be a physical limit).
 
 **Next, in order** (the user approves every cluster run first; estimates on one GPU):
-1. When job 1355 finishes (~midnight 2026-11-29): download it and run `python -m experiments.compare_methods outputs/<run 1355>`: a first look (the opponents are only plain GA and WFM until the tuned ones exist).
-2. Once job 1721 is running: upload the new code (CLUSTER.md), then the opponents, one job per size: `experiments/tune_baselines.py --n-modes N --planes M` for (55,5), (28,5), (78,5), (55,4), (55,3).
-3. When job 1721 finishes: `python -m experiments.compare_methods outputs/<1355> outputs/<1721> outputs/<tune_baselines 55x5>`: the verdict at the main size, then the decisions of the plan (which network goes to the other sizes, repeat run, or the 55x3 training).
-4. RL at the other 4 sizes (`train_rl_controller.py --init-policy outputs/<run>/policy_best.pt --n-modes N --planes M --rounds 0`), then `compare_methods` per size (the RL folder and that size's tune_baselines folder), then `python -m experiments.compare_methods --sizes outputs/<comparison 1> ... outputs/<comparison 5>` for `gain_vs_size.png`.
-5. Robustness at the main size (`--robustness 11`); networks trained per size only where needed.
+1. When job 1355 finishes (~midnight 2026-11-29): download it and run `python -m experiments.compare_methods outputs/<run 1355>`: crosstalk **and** efficiency against plain GA and WFM. **Decision:** if 1355 kept its efficiency it already answers question 1 and job 1721 runs as a confirmation; if it lost efficiency and 1721 looks unlikely to lower crosstalk, swap 1721 for a `crosstalk_keep_efficiency` run.
+2. Once job 1721 is running: upload the new code (CLUSTER.md), then the other methods at the main size: `experiments/tune_baselines.py --n-modes 55 --planes 5` (~15 GPU hours), and the same at the optional sizes on any further free GPU.
+3. When job 1721 finishes: `python -m experiments.compare_methods outputs/<1355> outputs/<1721> outputs/<tune_baselines 55x5>`: questions 1 and 2, then the plan's decisions (which controller goes to 70 modes, the repeat run if only one won).
+4. 70 modes: `train_rl_controller.py --init-policy outputs/<run>/policy_best.pt --n-modes 70 --planes 5 --rounds 0`, `tune_baselines.py --n-modes 70 --planes 5`, and a new training `train_rl_controller.py --n-modes 70 --planes 5`; then `compare_methods` on all three folders: question 3 and `transfer.png`.
+5. Robustness at the main size (`--robustness 11`). If the optional sizes ran: `python -m experiments.compare_methods --sizes outputs/<comparison 1> ...` for `gain_vs_size.png`.
 6. Then the circuit, then the Zernike sorter.
 
 ### The runs
@@ -123,7 +135,12 @@ Later tasks
 - 2026-11-29: one GPU per training run (two-GPU code removed, srvr-3 unreliable); the beat-GA run is job 1721 on srvr-1.
 - 2026-11-29: vanilla GD = GA's objective with equal mode weights, all masks updated at once by Adam from one forward and one backward pass, same budget in propagations (so 3x GA's iterations at 5 planes). Tuned GA = a fixed schedule (step size falling to x step_end, constant beta, gamma).
 - 2026-11-29: layout: experiments in `experiments/` (run as modules), cluster files in `cluster/`, all ways of playing a design in `rl/designs.py`; `analyse_rl_runs.py` became `compare_methods.py`; a training run no longer draws its own test figures (it calls compare_methods on itself).
-- 2026-11-29: the plan above (user): the verdict is the opponents' line, because the physical problem decides what "better" means; the strict "better on every metric than plain GA" is reported beside it. Three tasks: speckle sorter, random 28x28 circuit, Zernike sorter (replaces the OAM sorter). The sorter is tested at 5 sizes (replaces the plan's transfer sizes d in {40, 70}, M in {3, 4}), 11 test problems each (30 only at a borderline size). Tuned GA becomes 4 dial settings instead of one chosen configuration, so choosing it "by score or by crosstalk" is gone. Dropped: the regime map, ablations by action group, the 28x28 circuit as a "not for now" item (it is task 2).
+- 2026-11-29: three tasks: speckle sorter, random 28x28 circuit, Zernike sorter (replaces the OAM sorter). Tuned GA becomes several dial settings instead of one chosen configuration, so choosing it "by score or by crosstalk" is gone. Dropped: the regime map, ablations by action group, the 28x28 circuit as a "not for now" item (it is task 2).
+- 2026-11-30: the sorter's verdict is the supervisor's rule, **less crosstalk** (it replaces the "opponents' line" of 2026-11-29, which was built to weigh one metric against another; the physics does not need that). Each pair of methods is judged on crosstalk, Wilcoxon with Holm. Efficiency is reported beside it and flagged over a 10% median loss, but it is not a condition (user, 2026-11-30: "crosstalk is number 1 priority, if it got a tiny bit worse that's completely fine"). Everything else is measured and shown but decides nothing.
+- 2026-11-30: every crosstalk number and gain is given in dB as well as % (user: 2.052% to 1.751% is hard to read; it is 0.69 dB). The figures put dB on the main axis with the % scale beside it.
+- 2026-11-30: three questions (did RL improve GA; is it better than all the methods in use; does one controller transfer or must it be retrained), two core sizes 55x5 and 70x5, and a **new training at 70x5 as a planned run** (the supervisor asked to see transfer against retraining at least once). The other sizes (28x5, 78x5, 55x4, 55x3) are optional and run without retraining.
+- 2026-11-30: new reward `crosstalk_keep_efficiency` (the smaller of the crosstalk and efficiency margins over plain GA), the default of `train_rl_controller.py`: it is the rule itself. Job 1355 (`crosstalk`) and job 1721 (`beat_ga`) are judged by the rule even though neither was trained exactly on it; a `crosstalk_keep_efficiency` run is submitted only if they leave question 1 open.
+- 2026-11-30: every run records every metric (user): fidelity in every trace beside crosstalk, efficiency and the worst mode; the measuring cost (`padded_evaluations`); all four metrics per training round and per validation, with plain GA's level in the figure.
 - Environment choices the plan left open (revisit if needed): only beta and gamma are knobs (alpha = 1; the sign update only sees ratios); step changes multiply (per decision in [0.5, 2], total in [1/32, 32]); focus k weights modes by crosstalk_n ** k (None = the authors' efficiency equalisation); the kick hits the plane with the smallest gradient (rms 0.5 rad, ~10 px features); "wfm_sweep" = one WFM iteration from the current masks; the padded measurement after each chunk is not design cost but is counted in `padded_evaluations` (charged by the measuring-cost check of the sorter plan).
 
 ## The project
@@ -135,13 +152,13 @@ Later tasks
 - **Our idea:** wrap GA in an RL controller. GA does the heavy lifting; every K=25 iterations the agent sees a compact summary of the run (independent of grid size, N and M) and decides: step-size change, objective weights, per-mode focus, and an intervention (none, smoothed random kick, one WFM sweep, revert to the best so far). PPO with a small MLP policy (~40k parameters).
 
 ## What RL could improve (the claims, from `context/main.pdf` sections 1.3 and 2.3)
-All at equal design cost, padded. The sorter plan's verdict covers 1 and 3 together; 2 and 4 are reported beside it.
+All at equal design cost, padded. The sorter plan's verdict covers 1 and 3 together (less crosstalk without paying efficiency); 2 and 4 are reported beside it.
 1. **Better final quality** (crosstalk; fidelity on circuits). Plan criterion C1: >=25% lower crosstalk. Stage A: all problems end at ~2.04%, so whether a better optimum exists is open.
 2. **Faster at equal quality.** C3: >=40% fewer iterations. Stage A: GA is still ~6% above its final value at iteration 500, so there is room.
 3. **A better crosstalk/efficiency trade-off** (state-dependent beta/gamma instead of manual tuning). Stage A: efficiency is only ~13%.
 4. **No mode left behind** (focus knob; worst-mode metric). Stage A: worst mode ~2.4-2.6% vs a 2.04% mean.
 5. **Escape from stagnation** (kicks, revert). Stage A: no plateaus on this task; may matter elsewhere.
-6. **Amortisation and transfer:** one policy for a family of setups, no re-tuning. Tested by the sorter plan's other sizes (one network trained at 55 modes, 5 masks).
+6. **Amortisation and transfer:** one policy for a family of setups, no re-tuning. The sorter plan's question 3 (55-mode controller at 70 modes, against one trained there).
 7. **Robustness** to hardware errors. C5: +-1 px misalignment, 8-bit phase.
 8. **Understanding:** what the controller did (`controller_behaviour.png`); ablations by action group are not done.
 
@@ -165,16 +182,16 @@ Two packages, physics and RL kept apart; experiments in `experiments/` (run as m
   - `speckle.py` keeps `captured_power`, unused by the code: it is the check behind "the fibre holds 99.7% of the authors' 55 modes".
 - `rl/` (RL layer, and the playing of every design method):
   - `ga_comparison.py`: the yardstick: `GACurve`, `MarginTracker`, `margins`, `score`; for finished designs `margins_against`, `margin_statistics` / `summary_table` (Wilcoxon), `holm`, `verdict`, `complete_trace` (reads runs from before 2026-11-26).
-  - `env.py`: `MPLCEnv` (reset(task) / step(Action)), `Action` (defaults = change nothing), `GASchedule` (fixed knob schedule = tuned GA; defaults = the authors' GA), `EnvConfig` (K=25, budget = plain GA's cost for 1500 iterations, reward `crosstalk` or `beat_ga`), `observation_names(reward)` (24 numbers, + 4 margins with `beat_ga`). `env.ga_curve` must be set for `beat_ga`.
+  - `env.py`: `MPLCEnv` (reset(task) / step(Action)), `Action` (defaults = change nothing), `GASchedule` (fixed knob schedule = tuned GA; defaults = the authors' GA), `EnvConfig` (K=25, budget = plain GA's cost for 1500 iterations, reward), `REWARD_METRICS` (which margins over plain GA each reward's score is the smallest of: `crosstalk` none, `crosstalk_keep_efficiency` two, `beat_ga` all four), `observation_names(reward)` (24 numbers + one per margin). `env.ga_curve` must be set for the rewards that use margins.
   - `ppo.py`: `ActorCritic`, `ObservationNorm`, `to_env_action`, `training_batch` (GAE), `ppo_update`.
-  - `designs.py`: one design by any method, recorded the same way: `play_episode` (GA: plain, a `GASchedule`, or the controller), `DesignPlayer` (jobs of kind wfm / gd / plain / schedule / policy on one device), `design_job`.
-  - `check_env.py`: acceptance check, `python -m rl.check_env` (tiny, CPU, ~2 min, PASS/FAIL): env = authors' GA, schedule = authors' GA, every action, GD's cost and progress.
+  - `designs.py`: one design by any method, recorded the same way: `play_episode` (GA: plain, a `GASchedule`, or the controller), `DesignPlayer` (jobs of kind wfm / gd / plain / schedule / policy on one device), `design_job`. A record holds the trace (crosstalk, efficiency, worst mode and fidelity at every pause, against design cost), the final metrics per mode, the settings chosen, the interventions, `padded_evaluations` (the measuring cost) and optionally the masks.
+  - `check_env.py`: acceptance check, `python -m rl.check_env` (tiny, CPU, ~3 min, PASS/FAIL): env = authors' GA, schedule = authors' GA, every action, every reward adding up to what it optimises, what a trace records, GD's cost and progress.
 - `experiments/` (each run makes `outputs/<script name>_<date_time>[_job<id>]/` with a fixed-structure `run.log` (every number; nothing printed), `.pt` records (plain dicts, `torch.load(weights_only=True)`) and figures; only `run.log`, `analysis.log` and the figures go into git):
   - `wfm_vs_ga_sorter.py` (Stage A grid) -> `analyse_wfm_vs_ga_sorter.py` (called at the end; `crosstalk_vs_modes.png`, `mode_gallery.png`, `crosstalk_matrix.png`, `convergence.png`; the paper's Fig. 2 values, read by eye, live only here).
   - `ga_instance_variation.py` (GA on many problems) -> `analyse_ga_instance_variation.py` (called at the end; `analysis.log`, `crosstalk_traces.png`, `stall_analysis.png`).
-  - `train_rl_controller.py --reward beat_ga|crosstalk` (train, validate, test against GA and WFM; resumable; `--resume <folder> --test-seeds ...` adds test problems; `--init-policy <policy_best.pt> --rounds 0` tests a trained controller at another size, `--rounds N` fine-tunes it; `--seed` for a repeat training; draws `training_curves.png` and calls compare_methods on itself at the end).
+  - `train_rl_controller.py --reward crosstalk_keep_efficiency|crosstalk|beat_ga` (train, validate, test against GA and WFM; every metric recorded per round; resumable; `--resume <folder> --test-seeds ...` adds test problems; `--init-policy <policy_best.pt> --rounds 0` tests a trained controller at another size, `--rounds N` fine-tunes it; `--seed` for a repeat training; draws `training_curves.png` and calls compare_methods on itself at the end).
   - `tune_baselines.py [--n-modes N --planes M]` (the opponents at one size: the step-size schedule and GD's learning rate with the lowest crosstalk on development problems, then the test problems with tuned GA at every dial setting, files `test_tuned-ga-b<beta>_seed<k>.pt`, and GD; resumable, `--resume <folder> --betas 0.5` adds a dial setting).
-  - `compare_methods.py <folders of one size...> [--problem k] [--robustness N] [--out dir]`: WFM, vanilla GD, plain GA, tuned GA's dial settings and every RL run on the common test problems; refuses folders of different sizes. `analysis.log` ([summary], [problems], [verdict: the opponents' line] with the measuring-cost check, [strict check: against plain GA on every metric], [behaviour], [robustness] and its verdict redone), `comparison.pt` and the figures listed in the sorter plan. `compare_methods.py --sizes <comparison folders...>`: `gain_vs_size.png` and its analysis.log. Reads runs from older code too (1355, 1721).
+  - `compare_methods.py <folders of one size...> [--problem k] [--robustness N] [--out dir]`: WFM, vanilla GD, plain GA, tuned GA's dial settings and every RL run on the common test problems; refuses folders of different sizes. `analysis.log` ([summary], [problems], [verdict] = each RL run against each other method on crosstalk and efficiency with the measuring-cost check, [all four margins over plain GA], [behaviour], [robustness] and its verdict redone), `comparison.pt` and the figures listed in the sorter plan. `compare_methods.py --sizes <comparison folders...>`: `gain_vs_size.png` and its analysis.log. Reads runs from older code too (1355, 1721).
 - `cluster/`: `job.sbatch experiments/<script>.py [arguments]` (the one job file; runs the script as a module), `gpu_check.sh <node>` (2-minute GPU check). See `CLUSTER.md`.
 
 ## Folders

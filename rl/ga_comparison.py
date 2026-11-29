@@ -55,11 +55,13 @@ class GACurve:
 class MarginTracker:
     """A design's margins over GA, updated at every pause; used for the reward and the observation.
 
+    `metrics` are the ones the score is taken over (the reward's metrics); all four are always computed.
     Before the first pause all margins are 0 (both designs start from the same flat masks).
     """
 
-    def __init__(self, ga: GACurve):
+    def __init__(self, ga: GACurve, metrics: tuple[str, ...] = METRICS):
         self.ga = ga
+        self.metrics = metrics
         self.speed_sum, self.pauses = 0.0, 0
         self.margins = {m: 0.0 for m in METRICS}
 
@@ -76,7 +78,7 @@ class MarginTracker:
 
     @property
     def score(self) -> float:
-        return min(self.margins.values())
+        return min(self.margins[m] for m in self.metrics)
 
 
 def margins(trace: dict, ga: GACurve) -> dict[str, float]:
@@ -87,9 +89,9 @@ def margins(trace: dict, ga: GACurve) -> dict[str, float]:
     return tracker.margins
 
 
-def score(m: dict[str, float]) -> float:
-    """The smallest margin: >= 0 exactly when the design is at least as good as GA on every metric."""
-    return min(m[k] for k in METRICS)
+def score(m: dict[str, float], metrics: tuple[str, ...] = METRICS) -> float:
+    """The smallest margin: >= 0 exactly when the design is at least as good as GA on every one of `metrics`."""
+    return min(m[k] for k in metrics)
 
 
 # ---------------------------------------------------------------- finished designs (test records)
@@ -97,12 +99,14 @@ def score(m: dict[str, float]) -> float:
 def complete_trace(record: dict) -> dict:
     """The record's trace with worst-mode crosstalk at every pause.
 
-    Runs before 2026-11-26 (job 1355) recorded the worst mode only at the end. Only the final value
-    enters the margins, so it is used at every pause.
+    Runs before 2026-11-26 (job 1355) recorded the worst mode only at the end, and runs before
+    2026-11-30 recorded no fidelity during the design. Only the final values enter the margins, so
+    they are used at every pause.
     """
     trace = dict(record["trace"])
-    if "worst_crosstalk" not in trace:
-        trace["worst_crosstalk"] = [record["final"]["worst_crosstalk"]] * len(trace["crosstalk"])
+    for key, final in [("worst_crosstalk", "worst_crosstalk"), ("fidelity", "loc_fidelity")]:
+        if key not in trace:
+            trace[key] = [record["final"][final]] * len(trace["crosstalk"])
     return trace
 
 

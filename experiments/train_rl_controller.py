@@ -1,15 +1,17 @@
 """Train the RL controller (PPO, rl/ppo.py) on the speckle sorter (55 modes, 5 planes by default), then
 test it against plain GA and WFM on problems it never saw.
 
-Research question (CLAUDE.md, rl/ga_comparison.py): at the same design cost, can a controller that
-steers GA produce designs that are at least as good as plain GA on every metric (crosstalk, efficiency,
-worst-mode crosstalk, speed) and better on at least one?
+Research question (CLAUDE.md): at the same design cost, can a controller that steers GA design sorters
+with less crosstalk than the methods in use, without losing efficiency?
 
-What the controller is trained for (--reward):
-  beat_ga    the research question itself: the score = the smallest margin over plain GA on the four
-             metrics; a positive score means better than GA on all of them
-  crosstalk  the final crosstalk only (the first run, job 1355); the other metrics are only measured
-Either way, the test measures all four metrics against plain GA on the same problems.
+What the controller is trained for (--reward, rl/env.py):
+  crosstalk_keep_efficiency  the sorter's rule: the smaller of the crosstalk and efficiency margins
+                             over plain GA, so crosstalk is pushed with efficiency as a floor
+  crosstalk                  the final crosstalk only (job 1355); efficiency is only measured
+  beat_ga                    at least as good as plain GA on all four metrics (crosstalk, efficiency,
+                             worst-mode crosstalk, speed), i.e. the smallest of those margins (job 1721)
+Whatever it is trained for, everything is measured: crosstalk, efficiency, worst mode and fidelity,
+during training, during validation, and against plain GA and WFM on the test problems.
 
 Phases (a stopped run continues with --resume; finished work is not repeated):
   1. baseline   plain GA on the validation problems: its curve is the reference "GA" during training
@@ -39,11 +41,12 @@ Everything goes into one folder, outputs/train_rl_controller_<reward>_<date_time
   checkpoint.pt              all that is needed to resume: networks, optimiser, observation scaling, history
   policy_best.pt             the trained controller: network weights + observation scaling + its round
   test_<method>_seed<k>.pt   trace, chosen settings, final metrics and masks of each test design
-  training_curves.png        return, crosstalk, margins over GA, interventions, PPO health, per round
-  analysis.log, *.png        the test, by compare_methods.py (answer_margins.png is THE answer)
+  training_curves.png        return, every metric (training and validation, with plain GA's level), margins over
+                             GA, interventions, settings, PPO health, per round
+  analysis.log, *.png        the test, by compare_methods.py (crosstalk_vs_light.png is THE answer)
 
 Examples (from the project root):
-    python -m experiments.train_rl_controller --reward beat_ga
+    python -m experiments.train_rl_controller
     python -m experiments.train_rl_controller --resume outputs/<run> --rounds 100
     python -m experiments.train_rl_controller --resume outputs/<run> --test-seeds 0 200 201 ... 229   # 30 test problems
     python -m experiments.train_rl_controller --init-policy outputs/<run>/policy_best.pt --n-modes 40 --planes 4 --rounds 0
@@ -69,7 +72,7 @@ from mplc.optics import SystemConfig
 from mplc.run_log import git_commit, key_values, now, pct, run_folder, table
 from mplc.sorter import DATA_PATH
 from rl.designs import DesignPlayer, design_job
-from rl.env import PERTURBATIONS, REWARDS, EnvConfig, observation_names
+from rl.env import PERTURBATIONS, REWARD_METRICS, REWARDS, EnvConfig, observation_names
 from rl.ga_comparison import METRICS, GACurve, margins, margins_against, score, summary_table, verdict
 from rl.ppo import ActorCritic, ObservationNorm, PPOConfig, ppo_update, training_batch
 
@@ -81,10 +84,15 @@ KINDS = {"wfm": "wfm", "ga": "plain", "rl": "policy"}
 INTERVENTIONS = PERTURBATIONS[1:]
 
 TRAINING_COLUMNS = [
-    "round", "episodes", "mean_return", "final_crosstalk_pct", *[f"margin_{m}" for m in METRICS], "score",
+    "round", "episodes", "mean_return", "final_crosstalk_pct", "final_efficiency_pct", "final_worst_crosstalk_pct",
+    "final_fidelity_pct", *[f"margin_{m}" for m in METRICS], "score",
     "kicks", "wfm_sweeps", "reverts", "focus_share", "final_step_scale",
-    "entropy", "approx_kl", "clip_fraction", "explained_variance", "validation_crosstalk_pct", "validation_score", "minutes",
+    "entropy", "approx_kl", "clip_fraction", "explained_variance",
+    "validation_crosstalk_pct", "validation_efficiency_pct", "validation_worst_crosstalk_pct", "validation_fidelity_pct",
+    "validation_score", "validation_reward_score", "minutes",
 ]
+VALIDATION_METRICS = {"crosstalk": "crosstalk", "efficiency": "efficiency", "worst_crosstalk": "worst_crosstalk",
+                      "fidelity": "loc_fidelity"}
 TEST_COLUMNS = [
     "seed", "method", "crosstalk_pct", "efficiency_pct", "worst_crosstalk_pct", "loc_fidelity_pct", "propagations",
     *[f"margin_{m}" for m in METRICS], "score", "kicks", "wfm_sweeps", "reverts",
@@ -93,6 +101,7 @@ DEFINITIONS = [
     "crosstalk/efficiency/fidelity: padded (no FFT wrap-around), in %, mode averages unless 'worst'",
     "margin_<metric>: log-ratio over plain GA, > 0 = better than GA (+0.01 ~ 1% better); speed = average over all pauses of ln(C_GA / C) at equal design cost",
     "score: the smallest of the four margins; >= 0 means at least as good as plain GA on every metric",
+    "validation_reward_score: the smallest margin over the metrics this run's reward is made of (rl/env.py REWARD_METRICS); it picks the best policy",
     "training rows: averages over the round's training episodes (sampled actions), margins against the reference GA curve (plain GA averaged over the validation problems)",
     "validation_*: the deterministic policy on the validation problems, margins against plain GA on the same problems",
     "test margins: RL against plain GA on the same test problem",
@@ -104,7 +113,7 @@ DEFINITIONS = [
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--reward", choices=REWARDS, default="beat_ga")
+    p.add_argument("--reward", choices=REWARDS, default="crosstalk_keep_efficiency")
     p.add_argument("--data", type=Path, default=DATA_PATH, help="built automatically if missing")
     p.add_argument("--out-root", type=Path, default=Path("outputs"))
     p.add_argument("--resume", type=Path, default=None, help="run folder to continue; its settings are reused")
@@ -143,13 +152,19 @@ def _fmt(value, spec: str) -> str:
 
 
 def training_row(h: dict) -> list[str]:
-    return ([str(h["round"]), str(h["episodes"]), _fmt(h.get("mean_return"), ".4f"), pct(h["mean_final_crosstalk"])]
+    """One round. Values a run did not record (older runs recorded only crosstalk) stay empty."""
+    def percent(key: str) -> str:
+        return "" if h.get(key) is None else pct(h[key])
+
+    return ([str(h["round"]), str(h["episodes"]), _fmt(h.get("mean_return"), ".4f")]
+            + [percent(f"mean_final_{k}") for k in VALIDATION_METRICS]
             + [_fmt(h.get(f"margin_{m}"), "+.4f") for m in METRICS] + [_fmt(h.get("score"), "+.4f")]
             + [_fmt(h.get(k), f) for k, f in [("kicks", ".2f"), ("wfm_sweeps", ".2f"), ("reverts", ".2f"), ("focus_share", ".3f"),
                                               ("final_step_scale", ".3f"), ("entropy", ".3f"), ("approx_kl", ".4f"),
                                               ("clip_fraction", ".3f"), ("explained_variance", ".3f")]]
-            + ["" if h.get("validation_crosstalk") is None else pct(h["validation_crosstalk"]),
-               _fmt(h.get("validation_score"), "+.4f"), _fmt(h.get("minutes"), ".1f")])
+            + [percent(f"validation_{k}") for k in VALIDATION_METRICS]
+            + [_fmt(h.get("validation_score"), "+.4f"), _fmt(h.get("validation_reward_score"), "+.4f"),
+               _fmt(h.get("minutes"), ".1f")])
 
 
 def test_rows(test: dict) -> list[list[str]]:
@@ -196,9 +211,9 @@ def write_log(path: Path, run_info: dict, args: dict, system: SystemConfig, env_
                                        "training": f"{TRAIN_SEED_START} to {TRAIN_SEED_START + state['train_episodes'] - 1}"}) + [""]
     baseline = state.get("validation_ga") or {}
     lines += ["[validation_baseline]  plain GA on the validation problems"]
-    lines += table(["seed", "crosstalk_pct", "efficiency_pct", "worst_crosstalk_pct"],
-                   [[str(s), pct(t["crosstalk"][-1]), pct(t["efficiency"][-1]), pct(t["worst_crosstalk"][-1])]
-                    for s, t in baseline.items()]) + [""]
+    lines += table(["seed", "crosstalk_pct", "efficiency_pct", "worst_crosstalk_pct", "fidelity_pct"],
+                   [[str(s), pct(t["crosstalk"][-1]), pct(t["efficiency"][-1]), pct(t["worst_crosstalk"][-1]),
+                     pct(t["fidelity"][-1]) if "fidelity" in t else ""] for s, t in baseline.items()]) + [""]
     lines += ["[training]"] + table(TRAINING_COLUMNS, [training_row(h) for h in state["history"]]) + [""]
     lines += ["[test_results]"] + table(TEST_COLUMNS, test_rows(test)) + [""]
     lines += ["[test_summary]"] + test_summary(test) + [""]
@@ -213,45 +228,54 @@ def plot_training(state: dict, path: Path) -> None:
     if not h:
         return
     rounds = [x["round"] for x in h]
-    fig, ax = plt.subplots(2, 3, figsize=(17, 8))
+    fig, ax = plt.subplots(3, 3, figsize=(17, 12))
 
     ax[0, 0].plot(rounds, [x.get("mean_return") for x in h], "o-", ms=3)
     ax[0, 0].set(title="Mean episode return", xlabel="round")
 
-    ax[0, 1].plot(rounds, [100 * x["mean_final_crosstalk"] for x in h], "o", ms=3, alpha=0.5, label="training (sampled actions)")
-    val = [(x["round"], 100 * x["validation_crosstalk"]) for x in h if x.get("validation_crosstalk") is not None]
-    if val:
-        ax[0, 1].plot(*zip(*val), "s-", label="validation (deterministic)")
-    if state.get("validation_ga"):
-        ga = np.mean([t["crosstalk"][-1] for t in state["validation_ga"].values()])
-        ax[0, 1].axhline(100 * ga, color="tab:red", ls="--", label="plain GA (validation)")
-    ax[0, 1].set(title="Final padded crosstalk (%)", xlabel="round")
-    ax[0, 1].legend(fontsize=8)
+    # Every metric, during training and during validation, against plain GA's level.
+    panels = {"crosstalk": ax[0, 1], "efficiency": ax[1, 0], "worst_crosstalk": ax[1, 1], "fidelity": ax[1, 2]}
+    titles = {"crosstalk": "Final padded crosstalk (%)", "efficiency": "Final efficiency (%)",
+              "worst_crosstalk": "Final worst-mode crosstalk (%)", "fidelity": "Final fidelity (%)"}
+    for key, a in panels.items():
+        train = [(x["round"], 100 * x[f"mean_final_{key}"]) for x in h if x.get(f"mean_final_{key}") is not None]
+        if train:
+            a.plot(*zip(*train), "o", ms=3, alpha=0.5, label="training (sampled actions)")
+        val = [(x["round"], 100 * x[f"validation_{key}"]) for x in h if x.get(f"validation_{key}") is not None]
+        if val:
+            a.plot(*zip(*val), "s-", label="validation (deterministic)")
+        if state.get("validation_ga") and key in next(iter(state["validation_ga"].values())):
+            ga = np.mean([t[key][-1] for t in state["validation_ga"].values()])
+            a.axhline(100 * ga, color="tab:red", ls="--", label="plain GA (validation)")
+        a.set(title=titles[key], xlabel="round")
+        a.legend(fontsize=8)
 
     for m in METRICS:
         ax[0, 2].plot(rounds, [x.get(f"margin_{m}") for x in h], label=m)
     ax[0, 2].plot(rounds, [x.get("score") for x in h], "k-", lw=2, label="score (smallest)")
-    val = [(x["round"], x["validation_score"]) for x in h if x.get("validation_score") is not None]
-    if val:
-        ax[0, 2].plot(*zip(*val), "ks", label="validation score")
+    for key, marker, label in [("validation_score", "ks", "validation score (all four)"),
+                               ("validation_reward_score", "k*", "validation score (the reward's metrics)")]:
+        val = [(x["round"], x[key]) for x in h if x.get(key) is not None]
+        if val:
+            ax[0, 2].plot(*zip(*val), marker, label=label)
     ax[0, 2].axhline(0, color="grey", lw=0.8)
     ax[0, 2].set(title="Margins over plain GA (> 0 = better)", xlabel="round")
     ax[0, 2].legend(fontsize=7)
 
     for key, label in [("kicks", "kicks"), ("wfm_sweeps", "WFM sweeps"), ("reverts", "reverts")]:
-        ax[1, 0].plot(rounds, [x.get(key) for x in h], label=label)
-    ax[1, 0].set(title="Interventions per episode", xlabel="round")
-    ax[1, 0].legend(fontsize=8)
+        ax[2, 0].plot(rounds, [x.get(key) for x in h], label=label)
+    ax[2, 0].set(title="Interventions per episode", xlabel="round")
+    ax[2, 0].legend(fontsize=8)
 
-    ax[1, 1].plot(rounds, [x.get("final_step_scale") for x in h], label="step size at the end")
-    ax[1, 1].plot(rounds, [x.get("focus_share") for x in h], label="share of decisions with focus")
-    ax[1, 1].set(title="Settings", xlabel="round")
-    ax[1, 1].legend(fontsize=8)
+    ax[2, 1].plot(rounds, [x.get("final_step_scale") for x in h], label="step size at the end")
+    ax[2, 1].plot(rounds, [x.get("focus_share") for x in h], label="share of decisions with focus")
+    ax[2, 1].set(title="Settings", xlabel="round")
+    ax[2, 1].legend(fontsize=8)
 
     for key in ("approx_kl", "clip_fraction", "explained_variance"):
-        ax[1, 2].plot(rounds, [x.get(key) for x in h], label=key)
-    ax[1, 2].set(title="PPO health", xlabel="round")
-    ax[1, 2].legend(fontsize=8)
+        ax[2, 2].plot(rounds, [x.get(key) for x in h], label=key)
+    ax[2, 2].set(title="PPO health", xlabel="round")
+    ax[2, 2].legend(fontsize=8)
     for a in ax.flat:
         a.grid(alpha=0.3)
     fig.tight_layout()
@@ -356,10 +380,13 @@ def main() -> None:
                 records = player.play([design_job("policy", s) for s in args["validation_seeds"]], model, norm, ga_curve)
                 per_problem = [margins(r["trace"], GACurve.from_trace(state["validation_ga"][s]))
                                for s, r in zip(args["validation_seeds"], records)]
-                validation = {"crosstalk": float(np.mean([r["final"]["crosstalk"] for r in records])),
-                              "score": float(np.mean([score(m) for m in per_problem]))}
-                # What counts as best follows the reward: the lowest crosstalk, or the highest score over GA.
-                key = -validation["crosstalk"] if args["reward"] == "crosstalk" else validation["score"]
+                reward_metrics = REWARD_METRICS[args["reward"]]
+                validation = {k: float(np.mean([r["final"][final] for r in records])) for k, final in VALIDATION_METRICS.items()}
+                validation["score"] = float(np.mean([score(m) for m in per_problem]))
+                validation["reward_score"] = (float(np.mean([score(m, reward_metrics) for m in per_problem]))
+                                              if reward_metrics else None)
+                # What counts as best follows the reward: the lowest crosstalk, or the highest score over its own metrics.
+                key = validation["reward_score"] if reward_metrics else -validation["crosstalk"]
                 if state["best_validation"] is None or key > state["best_validation"]:
                     state["best_validation"] = key
                     torch.save({"model": model.state_dict(), "obs_norm": norm.state_dict(), "round": state["round"],
@@ -370,15 +397,16 @@ def main() -> None:
             state["history"].append({
                 "round": state["round"], "episodes": state["train_episodes"],
                 "mean_return": float(np.mean([e["return"] for e in episodes])),
-                "mean_final_crosstalk": float(np.mean([e["final"]["crosstalk"] for e in episodes])),
+                **{f"mean_final_{k}": float(np.mean([e["final"][final] for e in episodes]))
+                   for k, final in VALIDATION_METRICS.items()},
                 **{(k if k == "score" else f"margin_{k}"): v for k, v in mean_margins(episodes, ga_curve).items()},
                 **{key: float(np.mean([e["interventions"][p] for e in episodes]))
                    for key, p in [("kicks", "kick"), ("wfm_sweeps", "wfm_sweep"), ("reverts", "revert_to_best")]},
                 "focus_share": sum(f >= 0 for e in episodes for f in e["settings"]["focus"]) / decisions,
                 "final_step_scale": float(np.mean([e["settings"]["step_scale"][-1] for e in episodes])),
                 **{k: stats[k] for k in ("entropy", "approx_kl", "clip_fraction", "explained_variance")},
-                "validation_crosstalk": validation and validation["crosstalk"],
-                "validation_score": validation and validation["score"],
+                **{f"validation_{k}": validation and validation[k] for k in
+                   [*VALIDATION_METRICS, "score", "reward_score"]},
                 "minutes": (time.perf_counter() - start) / 60,
             })
             save_checkpoint()

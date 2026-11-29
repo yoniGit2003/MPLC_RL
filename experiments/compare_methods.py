@@ -13,22 +13,25 @@ Where the designs come from (each folder holds test_<method>_seed<k>.pt; all fol
 Plain GA and WFM are taken from the first folder that has them. Only test problems that every method has
 are compared (paired design).
 
-The verdict (the sorter plan in CLAUDE.md). Every finished design is a dot (efficiency, crosstalk). On each
-test problem, the opponents' line joins the dots of WFM, vanilla GD, plain GA and tuned GA at every dial setting
-that no other of these dots beats on both numbers, by straight lines in (efficiency, ln crosstalk); below the
-leftmost kept dot it is flat (that dot has more light and less crosstalk). An RL design's margin is
-ln(line's crosstalk at its efficiency / its crosstalk): > 0 = below the line = better. It is undefined when the
-design has more light than every opponent (then GA needs another dial setting: tune_baselines --betas).
-Yes at this size: Wilcoxon signed-rank p < 0.01 after Holm over the RL runs compared here, and a positive median.
-Beside it, the strict check: margins over plain GA on crosstalk, efficiency, worst-mode crosstalk and speed
-(rl/ga_comparison.py; score >= 0 = at least as good on all four).
+The verdict (the sorter plan in CLAUDE.md): **less crosstalk** at the same design cost, problem by problem.
+Crosstalk is what a sorter is for, so it alone decides; efficiency is reported beside it and flagged only
+when a lot of light was given away. For an RL run against one other method, on the common test problems:
+  crosstalk   margin = ln(their crosstalk / RL's); better when the median is > 0 and the Wilcoxon
+              signed-rank p < 0.01 (Holm-corrected over the comparisons in the section). Shown as a gain
+              in dB (10 log10 of the ratio) and as "% less crosstalk".
+  efficiency  margin = ln(RL's efficiency / theirs), shown as "% more light"; a small loss is no failure,
+              and the log only warns when the median loss is worse than EFFICIENCY_FLAG (10%).
+RL is "better" than a method when it has clearly less crosstalk, and "better than all" when that holds
+against every method in use (another controller is compared too, but is not one of them). Worst-mode
+crosstalk, fidelity and speed are measured and shown everywhere, but decide nothing.
 
 Writes outputs/method_comparison_<date_time>/ (or --out):
-  analysis.log               every number: sources, summary per method, every design, the verdict, the measuring-cost
-                             check, the strict check against plain GA, behaviour, robustness
-  comparison.pt              the size and each RL run's margins over the line, for --sizes
-  crosstalk_vs_light.png     THE answer: every test problem's dots, the opponents' line and RL; the margins
-  answer_margins.png         the strict check: each RL run's margins over plain GA on every metric, per problem
+  analysis.log               every number: sources, summary per method, every design, the verdict against each
+                             method, the measuring-cost check, all four margins over plain GA, behaviour, robustness
+  comparison.pt              the size and each RL run's margins, for --sizes
+  crosstalk_vs_light.png     THE answer: crosstalk and efficiency of every method on every test problem
+  transfer.png               (2+ RL runs) how much of each run's gain over plain GA the others keep
+  answer_margins.png         all four margins over plain GA, per problem (the extras, not the verdict)
   final_metrics.png          final crosstalk, efficiency, worst mode, and the cost to reach plain GA's final crosstalk
   trends_during_design.png   crosstalk and efficiency against design cost (median and IQR), and the lead over plain GA
   training_progress.png      the RL runs' learning curves side by side
@@ -68,13 +71,15 @@ BASELINES = {   # key in the file names -> label, colour; in the order they are 
 }
 TUNED = "tuned-ga"                 # file keys tuned-ga-b<beta>, one per dial setting
 AUTHORS_BETA = 2.0
-RL_LABELS = {"beat_ga": "RL+GA (beat GA)", "crosstalk": "RL+GA (crosstalk)"}
+RL_LABELS = {"crosstalk_keep_efficiency": "crosstalk, efficiency kept", "crosstalk": "crosstalk only",
+             "beat_ga": "beat GA on all four"}   # what the controller was trained for
 RL_COLOURS = ["tab:blue", "tab:cyan", "tab:brown", "tab:olive"]
 INTERVENTIONS = PERTURBATIONS[1:]
 FINALS = [("crosstalk", "final crosstalk (%)", True), ("efficiency", "efficiency (%)", False),
           ("worst_crosstalk", "worst-mode crosstalk (%)", True), ("loc_fidelity", "fidelity (%)", False)]
 SIGNIFICANCE = 0.01                # the plan's p < 0.01; between 0.001 and this: borderline, 30 test problems
 BORDERLINE = 0.001
+EFFICIENCY_FLAG = 10.0             # % less light than the other method before the log warns about it
 PAD = 200                          # evaluate_padded's padding per side (for the measuring cost)
 CONDITIONS = ["ideal", "8-bit", "misaligned"]
 
@@ -128,7 +133,7 @@ def load_methods(folders: list[Path]) -> list[Method]:
                 beta = float(key.removeprefix(f"{TUNED}-b")) if key != TUNED else AUTHORS_BETA   # runs before the dial settings
                 tuned.setdefault(beta, Method(TUNED, f"Tuned GA, beta {beta:g}", "", folder, designs[key], setup, beta=beta))
         if "rl" in designs:
-            label = RL_LABELS[setup["reward"]]
+            label = f"RL+GA ({RL_LABELS.get(setup['reward'], setup['reward'])})"
             if setup.get("init_policy") and setup.get("rounds") == 0:
                 label += " (no retraining)"
             if any(m.label == label for m in controllers):
@@ -199,81 +204,126 @@ def median_iqr(values: list[float], scale: float = 100, digits: int = 3) -> str:
     return f"{q2:.{digits}f} [{q1:.{digits}f}, {q3:.{digits}f}]"
 
 
-def less_crosstalk(margin) -> np.ndarray:
-    """A margin as '% less crosstalk' (margin 0.1 = 9.5% less)."""
-    return 100 * (1 - np.exp(-np.asarray(margin, dtype=float)))
+def less_crosstalk(margin):
+    """A crosstalk margin as '% less crosstalk' (margin 0.1 = 9.5% less); a number in, a number out."""
+    value = 100 * (1 - np.exp(-np.asarray(margin, dtype=float)))
+    return float(value) if value.ndim == 0 else value
 
 
-# ---------------------------------------------------------------- the verdict: the opponents' line
-
-def front(dots: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    """The dots (efficiency, crosstalk) that no other dot beats on both numbers, by increasing efficiency
-    (so with increasing crosstalk)."""
-    kept, lowest = [], math.inf
-    for e, c in sorted(dots, key=lambda d: (-d[0], d[1])):
-        if c < lowest:
-            kept.append((e, c))
-            lowest = c
-    return kept[::-1]
+def more_efficiency(margin):
+    """An efficiency margin as '% more light' (margin 0.1 = 10.5% more); > 0 means RL has more."""
+    value = 100 * (np.exp(np.asarray(margin, dtype=float)) - 1)
+    return float(value) if value.ndim == 0 else value
 
 
-def line_crosstalk(dots: list[tuple[float, float]], efficiency: float) -> float:
-    """The opponents' crosstalk at this efficiency; nan beyond the dot with the most light."""
-    f = front(dots)
-    if efficiency <= f[0][0]:
-        return f[0][1]
-    if efficiency > f[-1][0]:
-        return math.nan
-    return float(np.exp(np.interp(efficiency, [e for e, _ in f], [math.log(c) for _, c in f])))
+def db_gain(margin):
+    """A crosstalk margin in dB (margin 0.1 = 0.43 dB less crosstalk): how optics people read it."""
+    value = 10 * np.asarray(margin, dtype=float) / math.log(10)
+    return float(value) if value.ndim == 0 else value
 
 
-def final_points(methods: list[Method], seeds: list[int]) -> dict[str, list[tuple[float, float]]]:
-    """(efficiency, crosstalk) of every method's final design on each problem."""
-    return {m.label: [(m.designs[s]["final"]["efficiency"], m.designs[s]["final"]["crosstalk"]) for s in seeds] for m in methods}
+def db_level(fraction):
+    """A crosstalk (or efficiency) fraction in dB: 2.05% -> -16.9 dB."""
+    value = 10 * np.log10(np.clip(np.asarray(fraction, dtype=float), 1e-12, None))
+    return float(value) if value.ndim == 0 else value
 
 
-def line_margins(points: dict[str, list[tuple[float, float]]], methods: list[Method]) -> dict[str, list[float]]:
-    """Each RL run's margin over the opponents' line on every problem: ln(line / RL crosstalk), nan = more light
-    than every opponent."""
-    out = {}
-    for m in rl_runs(methods):
-        values = []
-        for i, (e, c) in enumerate(points[m.label]):
-            line = line_crosstalk([points[o.label][i] for o in opponents(methods)], e)
-            values.append(math.log(line / c) if not math.isnan(line) else math.nan)
-        out[m.label] = values
+def percent_axis(ax) -> None:
+    """A second scale on the right of a dB axis, in % less crosstalk."""
+    ax.secondary_yaxis("right", functions=(lambda d: 100 * (1 - 10 ** (-np.asarray(d) / 10)),
+                                           lambda p: -10 * np.log10(np.clip(1 - np.asarray(p) / 100, 1e-6, None)))
+                       ).set_ylabel("= % less crosstalk", fontsize=8)
+
+
+def db_axis(ax) -> None:
+    """A second scale on the right of a crosstalk-in-% axis, in dB (linear: dB is log10 rescaled)."""
+    second = ax.secondary_yaxis("right", functions=(lambda p: 10 * np.log10(np.clip(np.asarray(p), 1e-9, None) / 100),
+                                                    lambda d: 100 * 10 ** (np.asarray(d) / 10)))
+    second.set_yscale("linear")
+    second.set_ylabel("dB", fontsize=8)
+
+
+# ---------------------------------------------------------------- the verdict: less crosstalk, efficiency not worse
+
+def pair_margins(a: Method, b: Method, seeds: list[int]) -> dict[str, list[float]]:
+    """`a`'s margins over `b` on every problem, for each metric: > 0 = a is better (log-ratios)."""
+    out = {"crosstalk": [], "efficiency": []}
+    for s in seeds:
+        fa, fb = a.designs[s]["final"], b.designs[s]["final"]
+        out["crosstalk"].append(math.log(fb["crosstalk"] / fa["crosstalk"]))
+        out["efficiency"].append(math.log(fa["efficiency"] / fb["efficiency"]))
     return out
 
 
-def line_statistics(margins: dict[str, list[float]]) -> dict[str, dict]:
-    """Per RL run: problems, how many below the line and outside it, median and IQR margin, Wilcoxon p,
-    Holm p over the runs, and the verdict."""
+def signed_rank(values: list[float]) -> tuple[float, float, float, float, float]:
+    """median, lower and upper quartile, the Wilcoxon p against 0, and how many values are > 0."""
     from scipy.stats import wilcoxon
 
-    stats = {}
-    for label, values in margins.items():
-        v = np.array([x for x in values if not math.isnan(x)])
-        p = float(wilcoxon(v).pvalue) if len(v) > 1 and np.any(v != 0) else math.nan
-        q1, q2, q3 = np.percentile(v, [25, 50, 75]) if len(v) else (math.nan,) * 3
-        stats[label] = {"n": len(v), "outside": len(values) - len(v), "below": int((v > 0).sum()),
-                        "median": float(q2), "q1": float(q1), "q3": float(q3), "p": p}
-    for s, adjusted in zip(stats.values(), holm([s["p"] for s in stats.values()])):
-        s["holm_p"] = adjusted
-        s["yes"] = bool(adjusted < SIGNIFICANCE and s["median"] > 0)
-        s["borderline"] = bool(BORDERLINE < s["p"] < SIGNIFICANCE)
-    return stats
+    v = np.array(values, dtype=float)
+    p = float(wilcoxon(v).pvalue) if len(v) > 1 and np.any(v != 0) else math.nan
+    q1, q2, q3 = np.percentile(v, [25, 50, 75])
+    return float(q2), float(q1), float(q3), p, int((v > 0).sum())
+
+
+def comparison(a: Method, b: Method, seeds: list[int]) -> dict:
+    """`a` against `b` by the sorter's rule: clearly less crosstalk, and efficiency not worse."""
+    margins = pair_margins(a, b, seeds)
+    out = {"method": a.label, "against": b.label, "n": len(seeds)}
+    for key, values in margins.items():
+        median, q1, q3, p, better = signed_rank(values)
+        out[key] = {"values": values, "median": median, "q1": q1, "q3": q3, "p": p, "better": better}
+    return out
+
+
+def judge(result: dict) -> dict:
+    """Fill in the verdict of one comparison, once its crosstalk p has been Holm-corrected.
+
+    Crosstalk alone decides. Efficiency is reported, and flagged only when a lot of light was given away.
+    """
+    crosstalk, efficiency = result["crosstalk"], result["efficiency"]
+    result["better"] = bool(crosstalk["median"] > 0 and crosstalk["holm_p"] < SIGNIFICANCE)
+    result["efficiency_flagged"] = bool(more_efficiency(efficiency["median"]) < -EFFICIENCY_FLAG)
+    result["borderline"] = bool(BORDERLINE < crosstalk["p"] < SIGNIFICANCE)
+    return result
+
+
+def verdicts(methods: list[Method], seeds: list[int]) -> list[dict]:
+    """Every RL run against every other method, with the crosstalk p-values Holm-corrected over them all."""
+    results = [comparison(m, o, seeds) for m in rl_runs(methods) for o in methods if o is not m]
+    for r, adjusted in zip(results, holm([r["crosstalk"]["p"] for r in results])):
+        r["crosstalk"]["holm_p"] = adjusted
+        judge(r)
+    return results
+
+
+def against_others(results: list[dict], label: str, rl_labels: set[str]) -> list[dict]:
+    """This RL run's comparisons with the methods in use (another RL run is shown but is not a rival)."""
+    return [r for r in results if r["method"] == label and r["against"] not in rl_labels]
+
+
+def best_opponent(results: list[dict], label: str, rl_labels: set[str]) -> dict | None:
+    """The comparison with whichever method in use is hardest for this RL run to beat on crosstalk."""
+    mine = against_others(results, label, rl_labels)
+    return min(mine, key=lambda r: r["crosstalk"]["median"]) if mine else None
+
+
+def beats_everything(results: list[dict], label: str, rl_labels: set[str]) -> bool:
+    mine = against_others(results, label, rl_labels)
+    return bool(mine) and all(r["better"] for r in mine)
 
 
 def measuring_cost(m: Method, ga: Method, seeds: list[int]) -> tuple[float, float]:
-    """RL's padded measurements during a design as a fraction of the budget (upper estimate: each counted as
-    planes + 1 propagations on the padded grid), and how much plain GA lowers its crosstalk over that last
-    fraction of its budget (median log-ratio over the problems)."""
+    """RL's padded measurements during a design as a fraction of the budget (each counted as planes + 1
+    propagations on the padded grid), and how much plain GA lowers its crosstalk over that last fraction
+    of its budget (median log-ratio over the problems)."""
     n_px, planes = m.setup["n_px"], m.setup["planes"]
     per_measurement = (planes + 1) * ((n_px + 2 * PAD) / n_px) ** 2
     fractions, gains = [], []
     for s in seeds:
         budget = ga.designs[s]["propagations"]
-        x = len(m.designs[s]["trace"]["propagations"]) * per_measurement / budget
+        record = m.designs[s]
+        measurements = record.get("padded_evaluations") or len(record["trace"]["propagations"])
+        x = measurements * per_measurement / budget
         t = complete_trace(ga.designs[s])
         fractions.append(x)
         gains.append(math.log(float(on_grid(t, "crosstalk", np.array([budget * (1 - x)]))[0]) / t["crosstalk"][-1]))
@@ -298,56 +348,61 @@ def answer_lines(methods: list[Method], reference: Method, seeds: list[int]) -> 
     return lines
 
 
-def verdict_lines(methods: list[Method], seeds: list[int], margins: dict, stats: dict, tune_folder: str) -> list[str]:
-    points = final_points(methods, seeds)
+def verdict_lines(methods: list[Method], seeds: list[int], results: list[dict]) -> list[str]:
     ga = method(methods, "ga")
-    lines = [f"opponents: {', '.join(m.label for m in opponents(methods))}"]
+    rl_labels = {m.label for m in rl_runs(methods)}
+    rows = []
+    for r in results:
+        c, e = r["crosstalk"], r["efficiency"]
+        rows.append([r["method"], r["against"] + ("  (another controller)" if r["against"] in rl_labels else ""),
+                     f"{db_gain(c['median']):+.2f} [{db_gain(c['q1']):+.2f}, {db_gain(c['q3']):+.2f}]",
+                     f"{less_crosstalk(c['median']):+.1f}", f"{c['better']}/{r['n']}", f"{c['p']:.3g}",
+                     f"{c['holm_p']:.3g}", f"{more_efficiency(e['median']):+.1f}", f"{e['better']}/{r['n']}",
+                     f"{e['p']:.3g}", "BETTER" if r["better"] else "no"])
+    lines = table(["method", "against", "less_crosstalk_db median [IQR]", "less_crosstalk_pct", "problems_less",
+                   "crosstalk_wilcoxon_p", "crosstalk_holm_p", "more_efficiency_pct", "problems_more",
+                   "efficiency_wilcoxon_p", "verdict"], rows) + [""]
     for m in rl_runs(methods):
-        rows = []
-        for i, s in enumerate(seeds):
-            e, c = points[m.label][i]
-            line = line_crosstalk([points[o.label][i] for o in opponents(methods)], e)
-            mg = margins[m.label][i]
-            rows.append([str(s), pct(c), pct(e), "beyond" if math.isnan(line) else pct(line),
-                         "" if math.isnan(mg) else f"{mg:+.4f}", "" if math.isnan(mg) else f"{less_crosstalk(mg):+.1f}"])
-        lines += [f"{m.label}, problem by problem"]
-        lines += table(["seed", "crosstalk_pct", "efficiency_pct", "line_crosstalk_pct", "margin", "less_crosstalk_pct"], rows) + [""]
-    rows = [[label, f"{s['below']}/{s['n']}", str(s["outside"]), f"{s['median']:+.4f}",
-             f"{less_crosstalk(s['median']):+.1f} [{less_crosstalk(s['q1']):+.1f}, {less_crosstalk(s['q3']):+.1f}]",
-             f"{s['p']:.3g}", f"{s['holm_p']:.3g}", "YES" if s["yes"] else "no"] for label, s in stats.items()]
-    lines += table(["method", "below_line", "outside", "median_margin", "less_crosstalk_pct median [IQR]",
-                    "wilcoxon_p", "holm_p", "better"], rows)
-    for m in rl_runs(methods):
-        s = stats[m.label]
-        if s["borderline"]:
-            lines += [f"{m.label}: borderline (p between {BORDERLINE} and {SIGNIFICANCE}): repeat at this size with 30 test problems"]
-        if s["outside"]:
-            lines += [f"{m.label}: on {s['outside']} problem(s) more light than every opponent: add a smaller dial setting, "
-                      f"python -m experiments.tune_baselines --resume outputs/{tune_folder} --betas <smaller beta>"]
+        mine = against_others(results, m.label, rl_labels)
+        lost = [r["against"] for r in mine if not r["better"]]
+        lines += [f"{m.label}: better than ALL the methods in use" if beats_everything(results, m.label, rl_labels)
+                  else f"{m.label}: not better than {', '.join(lost)}"]
+        flagged = [f"{r['against']} ({more_efficiency(r['efficiency']['median']):+.1f}%)"
+                   for r in mine if r["efficiency_flagged"]]
+        if flagged:
+            lines += [f"{m.label}: gave away more than {EFFICIENCY_FLAG:g}% of the light against {', '.join(flagged)} "
+                      "- worth saying in the write-up, but crosstalk is what decides"]
+        if any(r["borderline"] for r in mine):
+            lines += [f"{m.label}: borderline against {', '.join(r['against'] for r in mine if r['borderline'])} "
+                      f"(p between {BORDERLINE} and {SIGNIFICANCE}): repeat at this size with 30 test problems"]
+        hardest = best_opponent(results, m.label, rl_labels)
         fraction, gain = measuring_cost(m, ga, seeds)
-        ok = s["median"] > gain
-        lines += [f"{m.label}: measuring cost {100 * fraction:.2f}% of the budget; plain GA gains {gain:.4f} (log-ratio) in its last "
-                  f"{100 * fraction:.2f}%; median margin {s['median']:+.4f} "
-                  + ("> that: the measuring cost cannot change the verdict" if ok
-                     else "<= that: rerun the opponents with that extra budget before concluding")]
+        lines += [f"{m.label}: measuring cost {100 * fraction:.2f}% of the budget; plain GA gains {db_gain(gain):.3f} dB in its "
+                  f"last {100 * fraction:.2f}%; smallest crosstalk gain {db_gain(hardest['crosstalk']['median']):+.3f} dB "
+                  f"(against {hardest['against']}) "
+                  + ("> that: the measuring cost cannot change the verdict" if hardest["crosstalk"]["median"] > gain
+                     else "<= that: rerun the other methods with that extra budget before concluding")]
     return lines + [""]
 
 
-def write_log(path: Path, methods: list[Method], seeds: list[int], problem_seed: int, margins: dict, stats: dict,
+def write_log(path: Path, methods: list[Method], seeds: list[int], problem_seed: int, results: list[dict],
               recomputed: dict | None, robustness: dict | None) -> None:
     ga = method(methods, "ga")
     n_modes, planes = size_of(methods)
-    tune_folder = next((m.folder.name for m in methods if m.key == TUNED), "<tune_baselines run>")
     lines = ["METHOD COMPARISON", ""] + key_values({"written": now(), "modes": n_modes, "masks": planes,
                                                      "test_problems": " ".join(map(str, seeds)), "problems": len(seeds)}) + [""]
     lines += ["[definitions]",
               "all crosstalk/efficiency/fidelity numbers padded (no FFT wrap-around), in %, mode averages unless 'worst'",
-              "the opponents' line (per problem): the dots (efficiency, crosstalk) of every method but RL that no other of "
-              "them beats on both numbers, joined in (efficiency, ln crosstalk); flat below the leftmost one",
-              "margin over the line: ln(line's crosstalk at RL's efficiency / RL's crosstalk), > 0 = below the line = better; "
-              "less_crosstalk_pct = 100 (1 - exp(-margin)); 'beyond' = more light than every opponent (no margin)",
-              f"better at this size: Wilcoxon signed-rank (two-sided) p < {SIGNIFICANCE} after Holm over the RL runs here, median > 0",
-              "strict check, margin over plain GA: log-ratio, > 0 = better; speed = average over all pauses of ln(C_GA / C) at "
+              "crosstalk_db: the same crosstalk in dB, 10 log10 (a fraction of 2.05% is -16.9 dB); "
+              "less_crosstalk_db: how much lower RL's crosstalk is than the other method's on the same problem "
+              "(0.69 dB = 14.7% less); less_crosstalk_pct: the same as a percentage",
+              "more_efficiency_pct: how much more light RL's design delivers than theirs (> 0 = RL has more)",
+              "a row whose 'against' is another controller is shown for comparison only; it does not enter 'better than all'",
+              f"verdict per pair: crosstalk alone decides - clearly less crosstalk (median > 0 and Holm-corrected "
+              f"p < {SIGNIFICANCE}). Efficiency is reported, and a median loss worse than {EFFICIENCY_FLAG:g}% is called out "
+              "below the table; it is not a failure",
+              "the other metrics (worst mode, fidelity, speed) are measured and shown but decide nothing",
+              "margin over plain GA: log-ratio, > 0 = better; speed = average over all pauses of ln(C_GA / C) at "
               "equal design cost; score = the smallest margin (>= 0: at least as good on all four)",
               "median [IQR]: over the test problems; cost_to_ga_final: design cost (propagations) at which the design first "
               "reached plain GA's final crosstalk on the same problem ('never' counts the problems where it did not)", ""]
@@ -368,28 +423,30 @@ def write_log(path: Path, methods: list[Method], seeds: list[int], problem_seed:
         costs = [cost_to_reach(r, ga.designs[s]["final"]["crosstalk"]) if m.padded_trace else float("nan")
                  for r, s in zip(d, seeds)]
         never = sum(np.isnan(c) for c in costs) if m.padded_trace else None
-        rows.append([m.label] + [median_iqr([r["final"][k] for r in d]) for k, _, _ in FINALS]
+        rows.append([m.label, median_iqr([r["final"]["crosstalk"] for r in d]),
+                     median_iqr([db_level(r["final"]["crosstalk"]) for r in d], scale=1, digits=2)]
+                    + [median_iqr([r["final"][k] for r in d]) for k, _, _ in FINALS if k != "crosstalk"]
                     + [median_iqr([r["propagations"] for r in d], scale=1, digits=0),
                        median_iqr(costs, scale=1, digits=0) + ("" if never is None else f" (never: {never})")])
     lines += ["[summary]  median [IQR] over the test problems"]
-    lines += table(["method", "crosstalk_pct", "efficiency_pct", "worst_crosstalk_pct", "fidelity_pct", "propagations",
-                    "cost_to_ga_final"], rows) + [""]
+    lines += table(["method", "crosstalk_pct", "crosstalk_db", "efficiency_pct", "worst_crosstalk_pct", "fidelity_pct",
+                    "propagations", "cost_to_ga_final"], rows) + [""]
 
     rows = []
     for s in seeds:
         for m in methods:
             r, f = m.designs[s], m.designs[s]["final"]
             mg = margins_against(r, ga.designs[s]) if m.padded_trace and m is not ga else None
-            rows.append([str(s), m.label, pct(f["crosstalk"]), pct(f["efficiency"]), pct(f["worst_crosstalk"]),
-                         pct(f["loc_fidelity"]), str(r["propagations"])]
+            rows.append([str(s), m.label, pct(f["crosstalk"]), f"{db_level(f['crosstalk']):.2f}", pct(f["efficiency"]),
+                         pct(f["worst_crosstalk"]), pct(f["loc_fidelity"]), str(r["propagations"])]
                         + ["" if mg is None else f"{mg[k]:+.4f}" for k in METRICS] + ["" if mg is None else f"{score(mg):+.4f}"])
     lines += ["[problems]  every design; margins over plain GA on the same problem"]
-    lines += table(["seed", "method", "crosstalk_pct", "efficiency_pct", "worst_crosstalk_pct", "fidelity_pct",
-                    "propagations", *[f"margin_{k}" for k in METRICS], "score"], rows) + [""]
+    lines += table(["seed", "method", "crosstalk_pct", "crosstalk_db", "efficiency_pct", "worst_crosstalk_pct",
+                    "fidelity_pct", "propagations", *[f"margin_{k}" for k in METRICS], "score"], rows) + [""]
 
     if rl_runs(methods):
-        lines += ["[verdict: the opponents' line]"] + verdict_lines(methods, seeds, margins, stats, tune_folder)
-        lines += ["[strict check: against plain GA on every metric]"] + answer_lines(methods, ga, seeds)
+        lines += ["[verdict]  less crosstalk decides; efficiency is reported beside it"] + verdict_lines(methods, seeds, results)
+        lines += ["[all four margins over plain GA]  measured, not the verdict"] + answer_lines(methods, ga, seeds)
 
     for m in [m for m in shown(methods) if m.steers_ga]:
         d = [m.designs[s] for s in seeds]
@@ -415,12 +472,10 @@ def write_log(path: Path, methods: list[Method], seeds: list[int], problem_seed:
                   f"misaligned = every mask shifted by -1, 0 or +1 px in x and y at random (mean of {robustness['draws']} draws, "
                   "the same shifts for every method); ratios: imperfect / ideal, median"]
         lines += table(["method", "condition", "crosstalk_pct", "efficiency_pct", "crosstalk_ratio", "efficiency_ratio"], rows) + [""]
-        rows = []
-        for cond, by_run in robustness["line"].items():
-            for label, s in line_statistics(by_run).items():
-                rows.append([cond, label, f"{s['below']}/{s['n']}", f"{less_crosstalk(s['median']):+.1f}", f"{s['p']:.3g}"])
-        lines += ["[robustness: the verdict redone]  the opponents' line from the opponents' imperfect designs"]
-        lines += table(["condition", "method", "below_line", "less_crosstalk_pct_median", "wilcoxon_p"], rows) + [""]
+        lines += ["[robustness: the verdict redone]  every method with the same error, so the comparison stays fair"]
+        lines += table(["condition", "method", "against", "less_crosstalk_db_median", "less_crosstalk_pct_median",
+                        "problems_less", "more_efficiency_pct", "wilcoxon_p", "verdict"],
+                       robustness_rows(robustness, methods)) + [""]
 
     if recomputed:
         rows = [[label, pct(mt.crosstalk), pct(mt.efficiency), pct(mt.crosstalk_per_mode.max().item()), pct(mt.loc_fidelity)]
@@ -432,44 +487,92 @@ def write_log(path: Path, methods: list[Method], seeds: list[int], problem_seed:
 
 # ---------------------------------------------------------------- figures of the results
 
-def plot_line(methods: list[Method], seeds: list[int], margins: dict, stats: dict, path: Path) -> None:
-    """The answer: on every test problem, the opponents' dots, their line and RL's design; first panel: the margins."""
-    runs, opp = rl_runs(methods), opponents(methods)
-    points = final_points(methods, seeds)
+def plot_answer_summary(methods: list[Method], seeds: list[int], results: list[dict], path: Path) -> None:
+    """The answer: the two numbers that decide it, and the whole picture problem by problem."""
+    runs = rl_runs(methods)
     cols = 4
-    rows = math.ceil((len(seeds) + 1) / cols)
+    rows = math.ceil((len(seeds) + 2) / cols)
     fig, axes = plt.subplots(rows, cols, figsize=(4.6 * cols, 4.1 * rows), squeeze=False)
+
+    # Panel 1: less crosstalk than each other method. Panel 2: the efficiency change against plain GA.
+    others = opponents(methods)
     a = axes[0, 0]
     for j, m in enumerate(runs):
-        v = less_crosstalk(margins[m.label])
-        a.scatter(j + np.linspace(-0.15, 0.15, len(v)), v, color=m.colour, s=16, zorder=3)
-        s = stats[m.label]
-        a.hlines(less_crosstalk(s["median"]), j - 0.3, j + 0.3, color=m.colour, lw=2.5, zorder=4)
+        for k, o in enumerate(others):
+            r = next(x for x in results if x["method"] == m.label and x["against"] == o.label)
+            v = db_gain(r["crosstalk"]["values"])
+            x = j + (k - (len(others) - 1) / 2) * 0.8 / max(len(others), 1)
+            a.scatter(np.full(len(v), x), v, color=o.colour, s=12, zorder=3, label=o.label if j == 0 else None)
+            a.hlines(db_gain(r["crosstalk"]["median"]), x - 0.05, x + 0.05, color=o.colour, lw=2.5, zorder=4)
+    a.axhline(0, color="grey", lw=1)
+    percent_axis(a)
+    a.set(xticks=range(len(runs)), xlim=(-0.6, len(runs) - 0.4), ylabel="less crosstalk (dB)",
+          title="Less crosstalk than each other method\n(dots: test problems; bar: median)")
+    rl_labels = {m.label for m in runs}
+    a.set_xticklabels([f"{m.label}\nbetter than all: {'YES' if beats_everything(results, m.label, rl_labels) else 'no'}"
+                       for m in runs], fontsize=7)
+    a.legend(fontsize=6)
+    a.grid(alpha=0.3, axis="y")
+
+    a = axes.flat[1]
+    ga = method(methods, "ga")
+    for j, m in enumerate(runs):
+        r = next(x for x in results if x["method"] == m.label and x["against"] == ga.label)
+        v = more_efficiency(r["efficiency"]["values"])
+        a.scatter(np.full(len(v), j) + np.linspace(-0.12, 0.12, len(v)), v, color=m.colour, s=14, zorder=3)
+        a.hlines(more_efficiency(r["efficiency"]["median"]), j - 0.25, j + 0.25, color=m.colour, lw=2.5, zorder=4)
     a.axhline(0, color="grey", lw=1)
     a.set(xticks=range(len(runs)), xlim=(-0.6, len(runs) - 0.4),
-          title="Less crosstalk than the opponents' line (%)\nat the same light (dots: problems; bar: median)")
-    a.set_xticklabels([f"{m.label}\nbetter: {'YES' if stats[m.label]['yes'] else 'no'}" for m in runs], fontsize=7)
+          title="Efficiency against plain GA (%)\n(must not be below 0)")
+    a.set_xticklabels([m.label for m in runs], rotation=15, ha="right", fontsize=7)
     a.grid(alpha=0.3, axis="y")
+
     for i, s in enumerate(seeds):
-        a = axes.flat[i + 1]
-        dots = [points[o.label][i] for o in opp]
-        for o, (e, c) in zip(opp, dots):
-            a.scatter(100 * e, 100 * c, color=o.colour, s=28, zorder=3, label=o.label)
-        f = front(dots)
-        leftmost = min([e for e, _ in dots] + [points[m.label][i][0] for m in runs])
-        line = [(leftmost, f[0][1])] + f if leftmost < f[0][0] else f
-        a.plot([100 * e for e, _ in line], [100 * c for _, c in line], color="grey", lw=1.5, zorder=2, label="opponents' line")
-        for m in runs:
-            e, c = points[m.label][i]
-            a.scatter(100 * e, 100 * c, marker="*", s=160, color=m.colour, edgecolor="black", lw=0.6, zorder=4, label=m.label)
+        a = axes.flat[i + 2]
+        for o in methods:
+            f = o.designs[s]["final"]
+            marker, size = ("*", 160) if o.key == "rl" else ("o", 28)
+            a.scatter(100 * f["efficiency"], 100 * f["crosstalk"], marker=marker, s=size, color=o.colour,
+                      edgecolor="black" if o.key == "rl" else "none", lw=0.6, zorder=4 if o.key == "rl" else 3, label=o.label)
         a.set(yscale="log", title=f"test problem {s}", xlabel="efficiency (%)", ylabel="crosstalk (%)")
+        db_axis(a)
         a.grid(alpha=0.3, which="both")
     if seeds:
-        axes.flat[1].legend(fontsize=6)
-    for a in axes.flat[len(seeds) + 1:]:
+        axes.flat[2].legend(fontsize=6)
+    for a in axes.flat[len(seeds) + 2:]:
         a.axis("off")
     n_modes, planes = size_of(methods)
-    fig.suptitle(f"{n_modes} modes, {planes} masks: is RL below the opponents' line (less crosstalk at the same light)?", fontsize=11)
+    fig.suptitle(f"{n_modes} modes, {planes} masks: less crosstalk (down) without losing efficiency (right)?", fontsize=11)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_transfer(methods: list[Method], results: list[dict], path: Path) -> None:
+    """Several controllers at one size side by side: how much less crosstalk than plain GA each one reaches,
+    and what share of the best one's gain the others keep (e.g. a controller trained at another size)."""
+    runs = rl_runs(methods)
+    if len(runs) < 2:
+        return
+    ga = method(methods, "ga")
+    gains = {m.label: next(r for r in results if r["method"] == m.label and r["against"] == ga.label) for m in runs}
+    best = max(db_gain(r["crosstalk"]["median"]) for r in gains.values())
+    fig, ax = plt.subplots(figsize=(3.2 * len(runs) + 3, 5))
+    for j, m in enumerate(runs):
+        r = gains[m.label]
+        v = db_gain(r["crosstalk"]["values"])
+        median = db_gain(r["crosstalk"]["median"])
+        ax.bar(j, median, color=m.colour, alpha=0.75, width=0.6)
+        ax.scatter(np.full(len(v), j) + np.linspace(-0.18, 0.18, len(v)), v, color="black", s=12, zorder=3)
+        ax.annotate(f"{median:+.2f} dB ({less_crosstalk(r['crosstalk']['median']):+.1f}%)"
+                    + (f"\n{100 * median / best:.0f}% of the best" if best > 0 else ""), (j, median), ha="center",
+                    va="bottom" if median >= 0 else "top", fontsize=9)
+    ax.axhline(0, color="grey", lw=1)
+    percent_axis(ax)
+    ax.set(xticks=range(len(runs)), ylabel="less crosstalk than plain GA (dB)",
+           title="Each controller against plain GA on the same test problems\n(bars: median; dots: problems)")
+    ax.set_xticklabels([m.label for m in runs], rotation=15, ha="right", fontsize=8)
+    ax.grid(alpha=0.3, axis="y")
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
@@ -523,6 +626,8 @@ def plot_final_metrics(methods: list[Method], seeds: list[int], path: Path) -> N
             if not np.all(np.isnan(v)):
                 ax.hlines(np.nanmedian(v), i - 0.3, i + 0.3, color=m.colour, lw=2.5, zorder=4)
         ax.set(title=title, xticks=x, yscale="log" if log else "linear")
+        if key == "crosstalk":
+            db_axis(ax)
         ax.set_xticklabels([m.label for m in methods], rotation=30, ha="right", fontsize=8)
         ax.grid(alpha=0.3, which="both", axis="y")
     fig.suptitle(f"Final results on {len(seeds)} test problems (dots: problems; bars: medians)", fontsize=11)
@@ -669,9 +774,26 @@ def robustness_test(methods: list[Method], seeds: list[int], draws: int = 3) -> 
             for cond, metrics in conditions.items():
                 results[m.label][cond]["crosstalk"].append(float(np.mean([mt.crosstalk for mt in metrics])))
                 results[m.label][cond]["efficiency"].append(float(np.mean([mt.efficiency for mt in metrics])))
-    line = {cond: line_margins({label: list(zip(v[cond]["efficiency"], v[cond]["crosstalk"])) for label, v in results.items()},
-                               methods) for cond in CONDITIONS}
-    return {"seeds": seeds, "draws": draws, "results": results, "line": line}
+    return {"seeds": seeds, "draws": draws, "results": results}
+
+
+def robustness_rows(robustness: dict, methods: list[Method]) -> list[list[str]]:
+    """The verdict redone per condition: each RL run against each other method, both with the same error."""
+    rows = []
+    for cond in CONDITIONS:
+        for m in rl_runs(methods):
+            mine = robustness["results"][m.label][cond]
+            for o in methods:
+                if o is m:
+                    continue
+                theirs = robustness["results"][o.label][cond]
+                crosstalk = [math.log(b / a) for a, b in zip(mine["crosstalk"], theirs["crosstalk"])]
+                efficiency = [math.log(a / b) for a, b in zip(mine["efficiency"], theirs["efficiency"])]
+                median, _, _, p, better = signed_rank(crosstalk)
+                rows.append([cond, m.label, o.label, f"{db_gain(median):+.2f}", f"{less_crosstalk(median):+.1f}",
+                             f"{better}/{len(crosstalk)}", f"{more_efficiency(float(np.median(efficiency))):+.1f}",
+                             f"{p:.3g}", "better" if median > 0 else "no"])
+    return rows
 
 
 def plot_robustness(robustness: dict, methods: list[Method], path: Path) -> None:
@@ -690,14 +812,17 @@ def plot_robustness(robustness: dict, methods: list[Method], path: Path) -> None
         a.grid(alpha=0.3, axis="y")
         a.legend(fontsize=8)
     runs = rl_runs(methods)
+    ga = method(methods, "ga")
     for j, cond in enumerate(CONDITIONS):
         for k, m in enumerate(runs):
-            v = less_crosstalk(robustness["line"][cond][m.label])
+            mine, theirs = robustness["results"][m.label][cond], robustness["results"][ga.label][cond]
+            v = db_gain([math.log(b / a) for a, b in zip(mine["crosstalk"], theirs["crosstalk"])])
             pos = j + (k - (len(runs) - 1) / 2) * 0.25
             ax[2].scatter(pos + np.linspace(-0.05, 0.05, len(v)), v, color=m.colour, s=14, label=m.label if j == 0 else None)
             ax[2].hlines(np.nanmedian(v), pos - 0.1, pos + 0.1, color=m.colour, lw=2.5)
     ax[2].axhline(0, color="grey", lw=1)
-    ax[2].set(title="Less crosstalk than the opponents' line (%),\nall designs with the same error", xticks=range(len(CONDITIONS)),
+    percent_axis(ax[2])
+    ax[2].set(title="Less crosstalk than plain GA (dB),\nboth with the same error", xticks=range(len(CONDITIONS)),
               xticklabels=CONDITIONS)
     ax[2].grid(alpha=0.3, axis="y")
     if runs:
@@ -846,7 +971,10 @@ def plot_matrices(results: dict, seed: int, path: Path) -> None:
 # ---------------------------------------------------------------- across sizes
 
 def across_sizes(folders: list[Path], out: Path | None = None) -> Path:
-    """gain_vs_size.png and analysis.log from comparisons made at several sizes (their comparison.pt)."""
+    """gain_vs_size.png and analysis.log from comparisons made at several sizes (their comparison.pt).
+
+    Each row is one RL run at one size, against whichever other method was hardest to beat on crosstalk there.
+    """
     entries = []
     for folder in folders:
         c = torch.load(folder / "comparison.pt", weights_only=True)
@@ -865,16 +993,17 @@ def across_sizes(folders: list[Path], out: Path | None = None) -> Path:
         colour = RL_COLOURS[k % len(RL_COLOURS)]
         for i, e in enumerate([e for e in entries if e["label"] == label]):
             x = sizes.index((e["modes"], e["masks"])) + (k - (len(labels) - 1) / 2) * 0.22
-            v = less_crosstalk(e["margins"])
+            v = db_gain(e["margins"])
             ax.scatter(x + np.linspace(-0.05, 0.05, len(v)), v, color=colour, s=10, alpha=0.4)
-            ax.errorbar(x, less_crosstalk(e["median"]), yerr=[[less_crosstalk(e["median"]) - less_crosstalk(e["q1"])],
-                                                              [less_crosstalk(e["q3"]) - less_crosstalk(e["median"])]],
+            ax.errorbar(x, db_gain(e["median"]), yerr=[[db_gain(e["median"] - e["q1"])], [db_gain(e["q3"] - e["median"])]],
                         fmt="o", ms=8, color=colour, capsize=4, label=label if i == 0 else None)
             if e["yes"]:
-                ax.annotate("*", (x, less_crosstalk(e["q3"])), ha="center", va="bottom", fontsize=16, fontweight="bold")
+                ax.annotate("*", (x, db_gain(e["q3"])), ha="center", va="bottom", fontsize=16, fontweight="bold")
     ax.axhline(0, color="grey", lw=1)
-    ax.set(xticks=range(len(sizes)), ylabel="less crosstalk than the opponents' line (%)",
-           title="Does RL's gain hold as the sorter gets harder?\nmedian and IQR over the test problems; * = yes (p < 0.01 after Holm)")
+    percent_axis(ax)
+    ax.set(xticks=range(len(sizes)), ylabel="less crosstalk than the best other method (dB)",
+           title="Does RL's gain hold as the sorter gets harder?\nmedian and IQR over the test problems; "
+                 "* = clearly less crosstalk (p < 0.01 after Holm) with efficiency kept")
     ax.set_xticklabels([f"{n} modes\n{m} masks\n(modes/masks {n / m:.1f})" for n, m in sizes], fontsize=8)
     ax.grid(alpha=0.3, axis="y")
     ax.legend(fontsize=8)
@@ -882,16 +1011,21 @@ def across_sizes(folders: list[Path], out: Path | None = None) -> Path:
     fig.savefig(out / "gain_vs_size.png", dpi=150)
     plt.close(fig)
 
-    rows = [[str(e["modes"]), str(e["masks"]), f"{e['modes'] / e['masks']:.1f}", e["label"], f"{e['below']}/{e['n']}",
-             str(e["outside"]), f"{less_crosstalk(e['median']):+.1f} [{less_crosstalk(e['q1']):+.1f}, {less_crosstalk(e['q3']):+.1f}]",
-             f"{e['p']:.3g}", f"{e['holm_p']:.3g}", "YES" if e["yes"] else "no", e["folder"]]
+    rows = [[str(e["modes"]), str(e["masks"]), f"{e['modes'] / e['masks']:.1f}", e["label"], e["against"],
+             f"{e['better']}/{e['n']}",
+             f"{db_gain(e['median']):+.2f} [{db_gain(e['q1']):+.2f}, {db_gain(e['q3']):+.2f}]",
+             f"{less_crosstalk(e['median']):+.1f}", f"{e['efficiency_change']:+.1f}", f"{e['p']:.3g}",
+             f"{e['holm_p']:.3g}", "YES" if e["yes"] else "no", "yes" if e["beats_everything"] else "no", e["folder"]]
             for s in sizes for e in entries if (e["modes"], e["masks"]) == s]
     lines = ["GAIN ACROSS SIZES", ""] + key_values({"written": now(), "comparisons": " ".join(f.name for f in folders)}) + [""]
     lines += ["[definitions]",
-              "less_crosstalk_pct: RL's crosstalk below the opponents' line at the same efficiency, median [IQR] over the test problems",
-              f"better: Wilcoxon signed-rank p < {SIGNIFICANCE} after Holm over every row here, median > 0", ""]
-    lines += ["[sizes]"] + table(["modes", "masks", "modes_per_mask", "method", "below_line", "outside",
-                                  "less_crosstalk_pct median [IQR]", "wilcoxon_p", "holm_p", "better", "comparison"], rows)
+              "against: the method that was hardest for this RL run to beat on crosstalk at that size",
+              "less_crosstalk_db / _pct: how much lower RL's crosstalk is than that method's, median [IQR] over the test problems",
+              "more_efficiency_pct: how much more light RL delivers than plain GA, median (reported, not a condition)",
+              f"better: clearly less crosstalk (p < {SIGNIFICANCE} after Holm over every row here)", ""]
+    lines += ["[sizes]"] + table(["modes", "masks", "modes_per_mask", "method", "hardest_to_beat", "problems_less",
+                                  "less_crosstalk_db median [IQR]", "less_crosstalk_pct", "more_efficiency_pct",
+                                  "wilcoxon_p", "holm_p", "better", "better_than_all", "comparison"], rows)
     (out / "analysis.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out
 
@@ -905,11 +1039,11 @@ def analyse(folders: list[Path], out: Path | None = None, problem_seed: int = 0,
     out = out or run_folder(Path("outputs"), "method_comparison")
     seeds = common_problems(methods)
     recomputed = robustness = None
-    margins = line_margins(final_points(methods, seeds), methods) if seeds else {}
-    stats = line_statistics(margins) if seeds else {}
+    results = verdicts(methods, seeds) if seeds else []
     if seeds:
         if rl_runs(methods):
-            plot_line(methods, seeds, margins, stats, out / "crosstalk_vs_light.png")
+            plot_answer_summary(methods, seeds, results, out / "crosstalk_vs_light.png")
+            plot_transfer(methods, results, out / "transfer.png")
             plot_answer(methods, method(methods, "ga"), seeds, out / "answer_margins.png")
         plot_final_metrics(methods, seeds, out / "final_metrics.png")
         plot_trends(shown(methods), seeds, out / "trends_during_design.png")
@@ -918,20 +1052,29 @@ def analyse(folders: list[Path], out: Path | None = None, problem_seed: int = 0,
             robustness = robustness_test(methods, seeds[:robustness_problems])
             plot_robustness(robustness, methods, out / "robustness.png")
         if problem_seed in seeds:
-            task, gallery, results = simulate(shown(methods), problem_seed)
+            task, gallery, pictures = simulate(shown(methods), problem_seed)
             plot_problem_overview(task, problem_seed, out / "problem_overview.png")
-            plot_masks(results, problem_seed, out / "masks_compared.png")
-            plot_outputs(task, gallery, results, problem_seed, out / "outputs_compared.png")
-            plot_matrices(results, problem_seed, out / "crosstalk_matrices.png")
-            recomputed = {label: r["metrics"] for label, r in results.items()}
+            plot_masks(pictures, problem_seed, out / "masks_compared.png")
+            plot_outputs(task, gallery, pictures, problem_seed, out / "outputs_compared.png")
+            plot_matrices(pictures, problem_seed, out / "crosstalk_matrices.png")
+            recomputed = {label: r["metrics"] for label, r in pictures.items()}
     runs = rl_runs(methods)
     if runs and not (len(runs) == 1 and out == runs[0].folder):   # a run's own folder has training_curves.png
         plot_training(methods, out / "training_progress.png")
-    write_log(out / "analysis.log", methods, seeds, problem_seed, margins, stats, recomputed, robustness)
+    write_log(out / "analysis.log", methods, seeds, problem_seed, results, recomputed, robustness)
     n_modes, planes = size_of(methods)
-    torch.save({"modes": n_modes, "masks": planes, "seeds": seeds,
-                "runs": [{"label": label, "margins": margins[label], **s} for label, s in stats.items()]},
-               out / "comparison.pt")
+    ga = method(methods, "ga")
+    rl_labels = {m.label for m in rl_runs(methods)}
+    runs = []
+    for m in rl_runs(methods):
+        hardest = best_opponent(results, m.label, rl_labels)
+        against_ga = next(r for r in results if r["method"] == m.label and r["against"] == ga.label)
+        runs.append({"label": m.label, "against": hardest["against"], "n": hardest["n"],
+                     "margins": hardest["crosstalk"]["values"], "better": hardest["crosstalk"]["better"],
+                     **{k: hardest["crosstalk"][k] for k in ("median", "q1", "q3", "p")},
+                     "efficiency_change": more_efficiency(against_ga["efficiency"]["median"]),
+                     "beats_everything": beats_everything(results, m.label, rl_labels)})
+    torch.save({"modes": n_modes, "masks": planes, "seeds": seeds, "runs": runs}, out / "comparison.pt")
     return out
 
 

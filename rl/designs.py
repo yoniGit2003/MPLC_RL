@@ -64,7 +64,8 @@ def play_episode(env: MPLCEnv, task: SorterTask, model: ActorCritic | None = Non
     """
     raw = env.reset(task)
     trace = {"propagations": [env.ga.propagations], "crosstalk": [env.metrics.crosstalk],
-             "efficiency": [env.metrics.efficiency], "worst_crosstalk": [env.metrics.crosstalk_per_mode.max().item()]}
+             "efficiency": [env.metrics.efficiency], "worst_crosstalk": [env.metrics.crosstalk_per_mode.max().item()],
+             "fidelity": [env.metrics.loc_fidelity]}
     settings = {"budget_used": [], "step_scale": [], "beta": [], "gamma": [], "focus": [], "perturbation": []}
     steps = []
     done = False
@@ -96,6 +97,7 @@ def play_episode(env: MPLCEnv, task: SorterTask, model: ActorCritic | None = Non
         trace["crosstalk"].append(env.metrics.crosstalk)
         trace["efficiency"].append(env.metrics.efficiency)
         trace["worst_crosstalk"].append(env.metrics.crosstalk_per_mode.max().item())
+        trace["fidelity"].append(env.metrics.loc_fidelity)
 
     return {
         "steps": steps,
@@ -105,6 +107,7 @@ def play_episode(env: MPLCEnv, task: SorterTask, model: ActorCritic | None = Non
         "return": sum(s["reward"] for s in steps) if keep_decisions else None,
         "interventions": {p: settings["perturbation"].count(p) for p in PERTURBATIONS[1:]},
         "propagations": info["propagations"],
+        "padded_evaluations": info["padded_evaluations"],   # the measuring cost, not charged to the budget
         "iterations": info["iteration"],
         "masks": env.ga.masks.float().cpu(),
     }
@@ -153,13 +156,14 @@ class DesignPlayer:
         cost = gd_propagations_per_iteration(mplc.n_planes)
         per_pause = max(1, env.cfg.chunk_iterations * env.cost_per_iteration // cost)   # 75 iterations at 5 planes
         gd = GDStepper(mplc, task, cfg)
-        trace = {k: [] for k in ("propagations", "crosstalk", "efficiency", "worst_crosstalk")}
+        trace = {k: [] for k in ("propagations", "crosstalk", "efficiency", "worst_crosstalk", "fidelity")}
 
         def measure() -> SorterMetrics:
             with mplc.uncounted():
                 m = evaluate_padded(mplc, gd.masks, task)
             for key, value in [("propagations", gd.propagations), ("crosstalk", m.crosstalk),
-                               ("efficiency", m.efficiency), ("worst_crosstalk", m.crosstalk_per_mode.max().item())]:
+                               ("efficiency", m.efficiency), ("worst_crosstalk", m.crosstalk_per_mode.max().item()),
+                               ("fidelity", m.loc_fidelity)]:
                 trace[key].append(value)
             return m
 
@@ -168,7 +172,8 @@ class DesignPlayer:
             gd.run(min(per_pause, left))
             final = measure()
         return {"trace": trace, "final": final_metrics(final), "interventions": {}, "config": asdict(cfg),
-                "propagations": gd.propagations, "iterations": gd.iteration, "masks": gd.masks.float().cpu()}
+                "propagations": gd.propagations, "padded_evaluations": len(trace["propagations"]),
+                "iterations": gd.iteration, "masks": gd.masks.float().cpu()}
 
     def _wfm(self, task: SorterTask) -> dict:
         mplc = self.env.mplc
