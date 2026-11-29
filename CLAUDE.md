@@ -2,13 +2,13 @@
 
 Research project (TAU, started Nov 2026). Repo: https://github.com/yoniGit2003/MPLC_RL
 Work happens on two PCs, with the folder in OneDrive. See "Working across two PCs" below.
-Last updated: 2026-11-26 (project cleanup; RL runs 1355 training, 1514 waiting for srvr-3).
+Last updated: 2026-11-29 (job 1355 near its end, 13% below GA on validation; beat-GA run is now job 1721 on one GPU, waiting for srvr-1).
 
 ## The research question (set by the user, 2026-11-26)
 - **At the same design cost, can a controller that steers GA produce designs that are at least as good as plain GA on every metric, and better on at least one?** Our method beats GA only if it is >= GA on all metrics; a gain on one metric bought with a loss on another does not count.
 - The metrics (`rl/ga_comparison.py`), each a margin over GA = log-ratio, > 0 means better: final crosstalk, final efficiency, final worst-mode crosstalk, and speed (average over all pauses of ln(C_GA / C) at equal design cost). The **score** of a design is its smallest margin: score >= 0 exactly when it is at least as good as GA on all four.
 - Runs (`train_rl_controller.py --reward ...`), both tested against plain GA on the same 11 test problems, metric by metric:
-  - `beat_ga`: trained on the score itself (reward = change of the score per chunk; sums to the final score). This is the run that asks the research question (job 1514).
+  - `beat_ga`: trained on the score itself (reward = change of the score per chunk; sums to the final score). This is the run that asks the research question (job 1721).
   - `crosstalk`: trained on the final crosstalk only (job 1355): "can crosstalk be lowered at all?". Its other metrics are only measured.
 - Other questions (transfer across sizes, robustness, ablations) need their own runs later.
 
@@ -19,24 +19,25 @@ Last updated: 2026-11-26 (project cleanup; RL runs 1355 training, 1514 waiting f
 | A | 2 reproduce the paper | sorter done (GA matches); 28x28 circuit not done (user: not for now) |
 | A | 3 GA over many problems, fix T_max | done for N=55, M=5 (job 299) |
 | B controller | 1 environment around GA | done (`rl/env.py`, `rl/check_env.py` passes) |
-| B | 2 train PPO | running: job 1355 (crosstalk), job 1514 (beat GA, waiting) |
+| B | 2 train PPO | running: job 1355 (crosstalk), job 1721 (beat GA, waiting for srvr-1) |
 | C evaluation | tasks, 30 test problems, statistics, robustness | not started |
 
 **Next:**
-1. When the runs finish: download each run folder, then `python analyse_rl_runs.py outputs/<run 1355> outputs/<run 1514>` (local, CPU, ~1-2 min) puts both runs next to GA and WFM, scored the same way, with all figures.
-2. If useful, add test problems to reach the plan's 30: `train_rl_controller.py --resume outputs/<run> --test-seeds 0 200 ... 229` (finished test designs are reused; ~19 x 2 designs x ~13 min on one GPU per run).
-3. After job 1514 has started, upload the current code to the cluster (it still holds commit f744ddf's files, incl. the old `make_figures.py`; see CLUSTER.md).
+1. When job 1355 finishes (~midnight 2026-11-29): download it and run `python analyse_rl_runs.py outputs/<run 1355>`: does the crosstalk gain hold on the test problems, and what happened to efficiency and the worst mode?
+2. When job 1721 finishes too: `python analyse_rl_runs.py outputs/<run 1355> outputs/<run 1721>` (local, CPU, ~1-2 min) puts both runs next to GA and WFM, scored the same way, with all figures.
+3. Proposed to the user (2026-11-29), not decided: a "tuned GA" baseline (e.g. a step size that shrinks over time, other gamma), chosen on non-test problems, since the plan compares against tuned GA and job 1355's clearest habit is shrinking the step. Then more points of the many-modes/few-masks regime (e.g. M in {3,4,5}, N in {28,55,78}).
+4. If useful, add test problems to reach the plan's 30: `train_rl_controller.py --resume outputs/<run> --test-seeds 0 200 ... 229` (finished test designs are reused; ~19 x 2 designs x ~13 min on one GPU per run).
 
 ### The runs
-| Job | What | Where | State (2026-11-26) |
+| Job | What | Where | State (2026-11-29) |
 |---|---|---|---|
 | 289 | Stage A: WFM and GA over N in {3..55}, M in {3,5} | srvr | done, `outputs/wfm_vs_ga_sorter/` |
 | 299 | Stage A: GA on 11 problems (original + 10 mixed), N=55, M=5 | srvr-2 | done, `outputs/ga_instance_variation/` |
-| 1355 | RL, reward `crosstalk`, 60 rounds x 8 episodes, commit 4a8e96c | srvr-1 | training (round 10 of 60 after 16 h), ~4.3 days in total |
-| 1514 | RL, reward `beat_ga`, 2 GPUs (`--workers 2`), commit f744ddf | srvr-3 | srvr-3 failed after 20 min (NODE_FAIL, nothing saved); requeued, waits for srvr-3 (user's choice); ~2.5 days once running |
-- Job 1355's cluster folder is `outputs/train_rl_controller_2026-11-25_2054_job1355` (made before the reward name was in folder names). After 8 rounds its validation was level with plain GA (2.027% vs 2.033%) and it was still exploring. Resuming it with newer code works (missing settings default to the crosstalk reward and 1 worker) but repeats its plain-GA baseline (~25 min).
-- Job 1514 runs whatever code is in `~/mplc_rl` when it starts, while its log says f744ddf (fixed at submission): do not upload newer code before it has started. srvr-3 was also down on 2026-11-22.
-- Failed or cancelled jobs (none hold results): 287 (ran on the CPU: PyTorch too new for the driver), 298 (srvr-1's GPU driver broken that day), 1348 (moved to the faster GPU), 1350 (hand-written controller, stopped by the user after 7/10 episodes; plain GA was as good or better).
+| 1355 | RL, reward `crosstalk`, 60 rounds x 8 episodes, commit 4a8e96c | srvr-1 | round 57 of 60 at 13:40; ~89 min per round, then ~5 h of test: finishes ~midnight 2026-11-29 |
+| 1721 | RL, reward `beat_ga`, one GPU, commit ca44a06 | srvr-1 | pending, starts when 1355 frees srvr-1; ~4 days once running (time limit 6 days) |
+- Job 1355's cluster folder is `outputs/train_rl_controller_2026-11-25_2054_job1355` (made before the reward name was in folder names). Validation (deterministic, 2 problems) against plain GA's 2.033%: round 5 2.027%, 20 1.921%, 35 1.833%, 50 **1.762%** (13.3% lower; the saved best policy), 55 1.764%. Its clearest habit: the step size at the end of a design fell from ~1.7x to ~0.4x the authors'; WFM sweeps rose from ~1 to 2-3 per training episode; kicks, reverts and focus stayed at their untrained rates. Efficiency, worst mode and speed are not recorded during its training: only its test will show them. Resuming it with newer code works (missing settings default to the crosstalk reward) but repeats its plain-GA baseline (~25 min).
+- Job 1721 runs whatever code is in `~/mplc_rl` when it starts: do not upload code other than ca44a06 before it has started.
+- Failed or cancelled jobs (none hold results): 1514 (beat GA on two GPUs of srvr-3; srvr-3 failed after 20 min and then stayed down for days; cancelled 2026-11-29 and replaced by 1721 on one GPU), 287 (ran on the CPU: PyTorch too new for the driver), 298 (srvr-1's GPU driver broken that day), 1348 (moved to the faster GPU), 1350 (hand-written controller, stopped by the user after 7/10 episodes; plain GA was as good or better).
 
 ## Results so far
 - **Stage A, WFM vs GA (job 289, 36 designs, 700 px, complex64, up to 1000 iterations, GA with early stop):** at N=55, M=5 GA crosstalk 2.09% (paper ~2%, matches), WFM 13.3% (paper ~18%, outside the +-20% gate). M=3 and all trends match the paper; 5 planes beat 3. Accepted WFM gap: the paper's WFM has a smoothing parameter `b` (lowers performance) that ours lacks, and we ran one seed; WFM is only a reference.
