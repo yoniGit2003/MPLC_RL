@@ -564,9 +564,9 @@ def plot_transfer(methods: list[Method], results: list[dict], path: Path) -> Non
         median = db_gain(r["crosstalk"]["median"])
         ax.bar(j, median, color=m.colour, alpha=0.75, width=0.6)
         ax.scatter(np.full(len(v), j) + np.linspace(-0.18, 0.18, len(v)), v, color="black", s=12, zorder=3)
-        ax.annotate(f"{median:+.2f} dB ({less_crosstalk(r['crosstalk']['median']):+.1f}%)"
-                    + (f"\n{100 * median / best:.0f}% of the best" if best > 0 else ""), (j, median), ha="center",
-                    va="bottom" if median >= 0 else "top", fontsize=9)
+        share = f"\n{100 * median / best:.0f}% of the best" if best > 0 and median > 0 else ""
+        ax.annotate(f"{median:+.2f} dB ({less_crosstalk(r['crosstalk']['median']):+.1f}%){share}", (j, median),
+                    ha="center", va="bottom" if median >= 0 else "top", fontsize=9)
     ax.axhline(0, color="grey", lw=1)
     percent_axis(ax)
     ax.set(xticks=range(len(runs)), ylabel="less crosstalk than plain GA (dB)",
