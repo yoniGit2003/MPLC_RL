@@ -1,8 +1,10 @@
-"""Acceptance check of Stage B1, small enough for a laptop CPU (a few minutes):
+"""Acceptance check of the environment and the design methods, small enough for a laptop CPU (a few minutes):
 
   1. An episode where the controller changes nothing gives exactly the authors' GA:
      the same masks, the same trace and the same design cost.
-  2. Every kind of action runs and gives a finite observation.
+  2. A GA schedule with the authors' values (the tuned-GA baseline's starting point) is that same GA.
+  3. Every kind of action runs and gives a finite observation.
+  4. Vanilla GD costs 2 x planes propagations per iteration and lowers the crosstalk.
 
     python -m rl.check_env
 
@@ -14,9 +16,11 @@ import numpy as np
 import torch
 
 from mplc.algorithms import GAConfig, run_ga
+from mplc.gradient_descent import GDConfig, GDStepper, gd_propagations_per_iteration
 from mplc.optics import MPLC, SystemConfig
-from mplc.sorter import DATA_PATH, load_speckle_sorter, make_instance
-from rl.env import PERTURBATIONS, Action, EnvConfig, MPLCEnv
+from mplc.sorter import DATA_PATH, evaluate_padded, load_speckle_sorter, make_instance
+from rl.designs import play_episode
+from rl.env import PERTURBATIONS, Action, EnvConfig, GASchedule, MPLCEnv
 
 # A tiny problem: 6 modes on the stored 400 px bases, 3 planes. The chunks (25) do not line up
 # with GA's evaluations (every 10) or with the episode length (60), on purpose.
@@ -54,7 +58,12 @@ def main() -> None:
         report("the episode used exactly the budget (plain GA's cost)", info["propagations"] == env.budget),
     ]
 
-    # 2. Every kind of action, once each, on a short episode.
+    # 2. The authors' values as a fixed schedule.
+    record = play_episode(env, task, schedule=GASchedule())
+    results.append(report("schedule with the authors' values: masks identical to the authors' GA",
+                          torch.equal(masks, record["masks"].to(masks.dtype))))
+
+    # 3. Every kind of action, once each, on a short episode.
     actions = [Action(step_change=2.0, beta=3.0, gamma=0.1, focus=1.5)] + [Action(perturbation=p) for p in PERTURBATIONS]
     env.reset(task)
     for action in actions:
@@ -63,6 +72,19 @@ def main() -> None:
         observation, reward, _, _ = env.step(action)
         results.append(report(f"action {action} gives a finite observation and reward",
                               bool(np.isfinite(observation).all()) and np.isfinite(reward)))
+
+    # 4. Vanilla GD.
+    gd_mplc = MPLC(system, DEVICE, DTYPE)
+    gd = GDStepper(gd_mplc, task, GDConfig())
+    cost_before = gd.propagations
+    gd.run(40)
+    cost = gd.propagations - cost_before
+    with gd_mplc.uncounted():
+        start = evaluate_padded(gd_mplc, gd_mplc.zero_masks(), task).crosstalk
+        end = evaluate_padded(gd_mplc, gd.masks, task).crosstalk
+    results.append(report(f"vanilla GD costs {gd_propagations_per_iteration(N_PLANES)} propagations per iteration",
+                          cost == 40 * gd_propagations_per_iteration(N_PLANES)))
+    results.append(report(f"vanilla GD lowers the crosstalk ({100 * start:.1f}% -> {100 * end:.1f}% in 40 iterations)", end < 0.5 * start))
 
     print("ALL PASSED" if all(results) else "SOME CHECKS FAILED")
 

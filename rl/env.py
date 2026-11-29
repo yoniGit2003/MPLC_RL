@@ -76,6 +76,27 @@ class Action:
     perturbation: str = "none"               # one of PERTURBATIONS, applied before the chunk
 
 
+@dataclass(frozen=True)
+class GASchedule:
+    """A fixed rule for GA's knobs, the same for every problem: the tuned-GA baseline (experiments/tune_baselines.py).
+
+    The step size falls smoothly from the authors' (x1) at the start of the budget to x step_end at its
+    end, step_scale = step_end ** (budget used); beta and gamma stay constant. No interventions and the
+    authors' mode weighting. The defaults are exactly the authors' GA.
+    """
+    step_end: float = 1.0
+    beta: float = GAConfig.beta
+    gamma: float = GAConfig.gamma
+
+    def action(self, env: MPLCEnv) -> Action:
+        target = self.step_end ** (env.ga.propagations / env.budget)
+        return Action(step_change=target / env.ga.settings.step_scale, beta=self.beta, gamma=self.gamma)
+
+    @property
+    def name(self) -> str:
+        return f"step_end={self.step_end:g} beta={self.beta:g} gamma={self.gamma:g}"
+
+
 # What the controller sees, in this order. All numbers are independent of the grid size and of
 # the number of modes and planes, so one controller can work across problem sizes.
 BASE_OBSERVATIONS = [

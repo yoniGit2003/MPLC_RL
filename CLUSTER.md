@@ -53,10 +53,11 @@ for each step, then report results.
 - The 2080 Ti is ~30x slower in double precision, so runs use `--single` (complex64).
 
 ## Job script
-- One job file for every run: `cluster_job.sbatch <script>.py [script arguments]`. It prints the GPU into
+- One job file for every run: `cluster/job.sbatch experiments/<script>.py [script arguments]`. It prints the GPU into
   `slurm-<jobid>.out`, creates `.venv` if missing, installs the CUDA 12.4 PyTorch and `requirements.txt`
-  (quick when already installed), prints `torch ... cuda available: ...`, then runs the script with
-  `--device cuda --single` plus the given arguments.
+  (quick when already installed), prints `torch ... cuda available: ...`, then runs the script as a module
+  (`python -m experiments.<script>`) with `--device cuda --single` plus the given arguments.
+  (Before 2026-11-29 the scripts sat at the top level and the job file was `cluster_job.sbatch`; jobs.log uses those names.)
 - Each script writes its own folder, `outputs/<script name>_<date_time>_job<jobid>/` (e.g. `wfm_vs_ga_sorter_...`,
   `ga_instance_variation_...`). The folder name contains the job ID, so `jobs.log` is enough to find it.
 - Set the job name and time limit at submission (`--job-name=<script name> --time=<limit>`); the file's default
@@ -68,15 +69,19 @@ for each step, then report results.
 - A job runs whatever code is in `~/mplc_rl` when it **starts**, not when it is submitted. While a job is pending,
   do not upload code that differs from the commit it was submitted with. A running job is safe: it imports all
   our code at start-up (checked for job 1355's commit 4a8e96c).
-- When deleting or renaming a top-level script locally, also `rm` it on the cluster (scp only adds files).
+- When deleting or renaming a file locally, also `rm` it on the cluster (scp only adds files).
+- **Pending until job 1721 has started (2026-11-29):** the cluster still holds commit ca44a06's code in the OLD layout
+  (top-level scripts, `cluster_job.sbatch`, `cluster_gpu_check.sh`), and 1721 needs exactly that. Do not upload
+  anything before 1721 is RUNNING. Afterwards: upload the new layout (step 1) and remove the old files:
+  `rm wfm_vs_ga_sorter.py analyse_wfm_vs_ga_sorter.py ga_instance_variation.py train_rl_controller.py cluster_job.sbatch cluster_gpu_check.sh`.
+  Resuming 1721 later (e.g. more test problems) works with the new code.
 
 ## The workflow (VPN on; run from the local project root)
 Let `H = eprojuser005@132.66.53.160`.
-1. Upload the code (every time): the `mplc` and `rl` packages, every top-level script, `requirements.txt` and the job file:
+1. Upload the code (every time): the `mplc`, `rl`, `experiments` and `cluster` folders and `requirements.txt`:
    `ssh -o BatchMode=yes H "mkdir -p mplc_rl/data"`
-   `scp -r mplc rl wfm_vs_ga_sorter.py analyse_wfm_vs_ga_sorter.py ga_instance_variation.py train_rl_controller.py requirements.txt cluster_job.sbatch cluster_gpu_check.sh H:~/mplc_rl/`
-   (add new top-level scripts to this list when they appear)
-   Then `ssh -o BatchMode=yes H "chmod -R u+w mplc_rl/mplc mplc_rl/rl"`: folders can arrive read-only from
+   `scp -r mplc rl experiments cluster requirements.txt H:~/mplc_rl/`
+   Then `ssh -o BatchMode=yes H "chmod -R u+w mplc_rl/mplc mplc_rl/rl mplc_rl/experiments mplc_rl/cluster"`: folders can arrive read-only from
    Windows (OneDrive), and then new files cannot be created in them ("Permission denied", seen 2026-11-25).
    First time only (or if missing on the cluster), the data we use, the 78-mode file (212 MB, built locally
    by `mplc/speckle.py`; building it in a job would also work, from the authors' file):
@@ -86,12 +91,12 @@ Let `H = eprojuser005@132.66.53.160`.
    line if no GPU node is up or all are busy, then submit anyway (Slurm queues the job).
    **The user prefers the strongest free GPU:** if srvr-1 (RTX 5000 Ada, 32 GB) is idle, submit with
    `--nodelist=srvr-1`; otherwise let Slurm choose. Since srvr-1 once had a broken driver, check it first with a
-   2-minute test that runs PyTorch on it: `ssh -o BatchMode=yes H "cd mplc_rl && bash cluster_gpu_check.sh srvr-1"`
+   2-minute test that runs PyTorch on it: `ssh -o BatchMode=yes H "cd mplc_rl && bash cluster/gpu_check.sh srvr-1"`
    (it must print `cuda: True` and an FFT result).
    Worked on 2026-11-25 (driver 595.99, job 1350).
 3. Submit, passing the local commit (the cluster copy has no git). Commit local changes first, so the
    commit really matches the uploaded code:
-   `ssh -o BatchMode=yes H "cd mplc_rl && sed -i 's/\r$//' cluster_job.sbatch && sbatch --job-name=<script name> --time=<limit> --export=ALL,GIT_COMMIT=<git rev-parse --short HEAD> cluster_job.sbatch <script>.py [arguments]"`
+   `ssh -o BatchMode=yes H "cd mplc_rl && sed -i 's/\r$//' cluster/job.sbatch && sbatch --job-name=<script name> --time=<limit> --export=ALL,GIT_COMMIT=<git rev-parse --short HEAD> cluster/job.sbatch experiments/<script>.py [arguments]"`
    → note the job ID.
 4. Log it: append a line to `jobs.log` in the local project root:
    `<date time> | <jobid> | <script> | <short description>`

@@ -1,0 +1,51 @@
+ANALYSIS OF ga_instance_variation_2026-11-22_1411_job299
+
+instances   11
+iterations  2000
+
+[validity]  are the mixed instances as hard as the original? (final padded crosstalk, %)
+instance      kind  padded_crosstalk_pct  vs_original
+0         original                 2.037
+1            mixed                 2.056        +1.0%
+2            mixed                 2.029        -0.4%
+3            mixed                 2.027        -0.5%
+4            mixed                 2.048        +0.6%
+5            mixed                 2.038        +0.1%
+6            mixed                 2.051        +0.7%
+7            mixed                 2.038        +0.1%
+8            mixed                 2.051        +0.7%
+9            mixed                 2.061        +1.2%
+10           mixed                 2.033        -0.2%
+
+[spread]  over the mixed instances (relative_iqr = iqr / median)
+quantity                median    iqr  relative_iqr    min    max
+padded_crosstalk_pct     2.043  0.018          0.9%  2.027  2.061
+unpadded_crosstalk_pct   0.731  0.007          1.0%  0.719  0.741
+
+[stall]  iteration after which the crosstalk is within 5% / 1% of its final value
+instance      unpadded_5pct  unpadded_1pct  padded_5pct  padded_1pct
+0                      1040           1570          600         1100
+1                      1130           1790          600         1200
+2                      1140           1670          600         1400
+3                       990           1470          600         1100
+4                      1050           1740          600         1200
+5                      1110           1790          600         1300
+6                      1000           1790          600         1400
+7                      1140           1600          600         1300
+8                      1050           1530          600         1300
+9                      1120           1760          600         1200
+10                     1190           1800          600         1400
+median_mixed           1115           1750          600         1300
+
+[remaining_gain]  how much better GA still got after iteration t (c(t) / c_final - 1), median over mixed instances
+quantity  t=250  t=500  t=1000  t=1500
+unpadded  56.8%  20.0%    6.3%    2.2%
+padded      n/a   5.8%    1.6%    0.5%
+
+[padded_vs_unpadded]  padded / unpadded crosstalk, median over mixed instances (1 = no wrap-around benefit)
+iteration  padded_over_unpadded
+100                        1.57
+500                        2.47
+1000                       2.68
+1500                       2.75
+2000                       2.79

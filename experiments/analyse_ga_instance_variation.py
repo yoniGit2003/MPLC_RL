@@ -1,9 +1,12 @@
 """Read a ga_instance_variation run folder and answer: is the generator valid, how big is the
 instance-to-instance noise, where does GA stall, and does the padded score keep improving?
 
-Reads instance*.pt from the folder and writes analysis.log and stall_analysis.png next to them.
-Runs on any PC (CPU is fine, it only reads results):
-    python analyse_instance_variation.py outputs/ga_instance_variation
+Reads instance*.pt from the folder and writes, next to them:
+  analysis.log            the answers, as text tables
+  crosstalk_traces.png    all crosstalk curves overlaid (unpadded and padded)
+  stall_analysis.png      remaining gain and padded / unpadded ratio along the run
+ga_instance_variation.py calls this at the end of a run. Runs on any PC (CPU is fine, it only reads results):
+    python -m experiments.analyse_ga_instance_variation outputs/ga_instance_variation
 
 Definitions (c = crosstalk, c_final = its value at the last iteration):
   remaining gain at iteration t  =  c(t) / c_final - 1       (how much better it still got after t)
@@ -23,6 +26,7 @@ import torch
 
 from mplc.run_log import key_values, table
 
+TARGET_CROSSTALK = 0.05  # the plan's speed threshold: design cost to reach crosstalk <= 5%
 GAIN_AT = [250, 500, 1000, 1500]  # iterations at which the remaining gain is reported
 RATIO_AT = [100, 500, 1000, 1500, 2000]  # iterations at which padded / unpadded is reported
 
@@ -77,10 +81,11 @@ def analyse(records: list[dict]) -> list[str]:
             for r in records] if original else []
     lines += table(["instance", "kind", "padded_crosstalk_pct", "vs_original"], rows) + [""]
 
-    lines += ["[spread]  over the mixed instances (relative_iqr = iqr / median)"]
-    rows = [[name] + spread([values[r["instance"]] for r in mixed])
-            for name, values in [("padded_crosstalk_pct", padded_final), ("unpadded_crosstalk_pct", unpadded_final)]]
-    lines += table(["quantity", "median", "iqr", "relative_iqr", "min", "max"], rows) + [""]
+    if mixed:
+        lines += ["[spread]  over the mixed instances (relative_iqr = iqr / median)"]
+        rows = [[name] + spread([values[r["instance"]] for r in mixed])
+                for name, values in [("padded_crosstalk_pct", padded_final), ("unpadded_crosstalk_pct", unpadded_final)]]
+        lines += table(["quantity", "median", "iqr", "relative_iqr", "min", "max"], rows) + [""]
 
     stall_rows, gain_rows = [], []
     for r in records:
@@ -91,15 +96,17 @@ def analyse(records: list[dict]) -> list[str]:
     lines += ["[stall]  iteration after which the crosstalk is within 5% / 1% of its final value"]
     headers = ["instance", "unpadded_5pct", "unpadded_1pct", "padded_5pct", "padded_1pct"]
     rows = [[str(r["instance"])] + [str(v) for v in s] for r, s in zip(records, stall_rows)]
-    rows.append(["median_mixed"] + [f"{v:.0f}" for v in median_row([s for r, s in zip(records, stall_rows) if r["kind"] == "mixed"])])
+    if mixed:
+        rows.append(["median_mixed"] + [f"{v:.0f}" for v in median_row([s for r, s in zip(records, stall_rows) if r["kind"] == "mixed"])])
     lines += table(headers, rows) + [""]
 
-    lines += ["[remaining_gain]  how much better GA still got after iteration t (c(t) / c_final - 1), median over mixed instances"]
-    headers = ["quantity"] + [f"t={t}" for t in GAIN_AT]
-    median_gain = median_row([g for r, g in zip(records, gain_rows) if r["kind"] == "mixed"])
-    rows = [["unpadded"] + [percent(g) for g in median_gain[:len(GAIN_AT)]],
-            ["padded", "n/a"] + [percent(g) for g in median_gain[len(GAIN_AT):]]]
-    lines += table(headers, rows) + [""]
+    if mixed:
+        lines += ["[remaining_gain]  how much better GA still got after iteration t (c(t) / c_final - 1), median over mixed instances"]
+        headers = ["quantity"] + [f"t={t}" for t in GAIN_AT]
+        median_gain = median_row([g for r, g in zip(records, gain_rows) if r["kind"] == "mixed"])
+        rows = [["unpadded"] + [percent(g) for g in median_gain[:len(GAIN_AT)]],
+                ["padded", "n/a"] + [percent(g) for g in median_gain[len(GAIN_AT):]]]
+        lines += table(headers, rows) + [""]
 
     lines += ["[padded_vs_unpadded]  padded / unpadded crosstalk, median over mixed instances (1 = no wrap-around benefit)"]
     ratios = []
@@ -114,7 +121,28 @@ def analyse(records: list[dict]) -> list[str]:
     return lines
 
 
-def make_figure(records: list[dict], path: Path) -> None:
+def plot_traces(records: list[dict], path: Path) -> None:
+    fig, (left, right) = plt.subplots(1, 2, figsize=(12, 4.5))
+    for r in records:
+        original = r["kind"] == "original"
+        style = dict(color="tab:red" if original else "tab:blue", alpha=1.0 if original else 0.5,
+                     lw=2 if original else 1, label="original set" if original else None)
+        h = r["history"]
+        left.plot(h["propagations"], [100 * c for c in h["crosstalk"]], **style)
+        right.plot([t[0] for t in r["padded_trace"]], [100 * t[1] for t in r["padded_trace"]], **style)
+    left.set(title="Crosstalk during design (unpadded)", xlabel="design cost (propagations)", ylabel="average crosstalk (%)", yscale="log")
+    right.set(title="Crosstalk at checkpoints (padded)", xlabel="iteration", ylabel="average crosstalk (%)", yscale="log")
+    left.axhline(100 * TARGET_CROSSTALK, color="grey", ls="--", lw=0.8)
+    for ax in (left, right):
+        ax.grid(alpha=0.3)
+    if any(r["kind"] == "original" for r in records):
+        left.legend()
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_stall(records: list[dict], path: Path) -> None:
     fig, (left, right) = plt.subplots(1, 2, figsize=(12, 4.5))
     for r in records:
         original = r["kind"] == "original"
@@ -131,16 +159,21 @@ def make_figure(records: list[dict], path: Path) -> None:
     plt.close(fig)
 
 
+def analyse_folder(folder: Path) -> None:
+    """Write analysis.log and the figures of one ga_instance_variation run folder."""
+    records = load(folder)
+    if not records:
+        return
+    header = ["ANALYSIS OF " + folder.name, ""] + key_values({"instances": len(records), "iterations": records[0]["iterations_run"]}) + [""]
+    (folder / "analysis.log").write_text("\n".join(header + analyse(records)) + "\n", encoding="utf-8")
+    plot_traces(records, folder / "crosstalk_traces.png")
+    plot_stall(records, folder / "stall_analysis.png")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", type=Path, help="a ga_instance_variation_* run folder")
-    folder = parser.parse_args().folder
-
-    records = load(folder)
-    lines = analyse(records)
-    header = ["ANALYSIS OF " + folder.name, ""] + key_values({"instances": len(records), "iterations": records[0]["iterations_run"]}) + [""]
-    (folder / "analysis.log").write_text("\n".join(header + lines) + "\n", encoding="utf-8")
-    make_figure(records, folder / "stall_analysis.png")
+    analyse_folder(parser.parse_args().folder)
 
 
 if __name__ == "__main__":

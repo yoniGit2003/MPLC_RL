@@ -2,13 +2,13 @@
 
 Research project (TAU, started Nov 2026). Repo: https://github.com/yoniGit2003/MPLC_RL
 Work happens on two PCs, with the folder in OneDrive. See "Working across two PCs" below.
-Last updated: 2026-11-29 (job 1355 near its end, 13% below GA on validation; beat-GA run is now job 1721 on one GPU, waiting for srvr-1).
+Last updated: 2026-11-29 (job 1355 near its end, 13% below GA on validation; beat-GA run is job 1721, waiting for srvr-1; code reorganised into experiments/ and cluster/; vanilla GD, tuned GA, the five-method comparison, robustness and transfer written and checked tiny, not run).
 
 ## The research question (set by the user, 2026-11-26; sharpened 2026-11-29)
 - **The goal:** in the hard regime of many modes and few masks (N >> M), can an RL controller that steers GA beat the methods in use (WFM, plain GA, tuned GA, possibly plain gradient descent such as Adam) at the same design cost?
 - **Why this regime:** with many masks (M >~ N) even WFM is nearly perfect, so there is nothing to win there. With N >> M, the paper's GA is much better than WFM in crosstalk, but its efficiency is low (~13%) and it was not judged on much else. We build on GA (a good algorithm) instead of replacing it.
 - **"Beat", strictly, per design and against plain GA: at the same design cost, at least as good on every metric and better on at least one.** A gain on one metric bought with a loss on another does not count.
-- **"The methods in use":** WFM and the authors' GA are done. Missing: a **tuned GA** (the plan compares against tuned GA, not the authors' defaults; if RL's gain is only "a smaller step late in the run", a fixed schedule might match it, and then RL was not needed), and **plain gradient descent / Adam** (optional: the plan cites it as not better than GA in this regime, but a reviewer may ask).
+- **"The methods in use", the five compared on the same test problems (`experiments/compare_methods.py`):** WFM, **vanilla GD** (Adam on all masks at once, same objective and budget; the plan cites it as not better than GA here, but a reviewer may ask), plain GA (the authors'), **tuned GA** (the plan compares against tuned GA; if RL's gain is only "a smaller step late in the run", a fixed schedule might match it, and then RL was not needed), and RL+GA. Vanilla GD and tuned GA are written and checked tiny (2026-11-29), not yet run.
 - **"The regime":** so far one point, N=55 and M=5, chosen because the paper's results exist there. A claim about the regime needs several points (e.g. M in {3, 4, 5}, N in {28, 55, 78}), each with its own GA baseline; RL either trained per size or tested for transfer.
 - The metrics (`rl/ga_comparison.py`), each a margin over GA = log-ratio, > 0 means better: final crosstalk, final efficiency, final worst-mode crosstalk, and speed (average over all pauses of ln(C_GA / C) at equal design cost). The **score** of a design is its smallest margin: score >= 0 exactly when it is at least as good as GA on all four.
 - Runs (`train_rl_controller.py --reward ...`), both tested against plain GA on the same 11 test problems, metric by metric:
@@ -16,29 +16,53 @@ Last updated: 2026-11-29 (job 1355 near its end, 13% below GA on validation; bea
   - `crosstalk`: trained on the final crosstalk only (job 1355): "can crosstalk be lowered at all?". Its other metrics are only measured.
 - Other questions (transfer across sizes, robustness, ablations) need their own runs later.
 
-## Where we are
-| Stage | Step | Status |
-|---|---|---|
-| A baseline | 1 simulator | done |
-| A | 2 reproduce the paper | sorter done (GA matches); 28x28 circuit not done (user: not for now) |
-| A | 3 GA over many problems, fix T_max | done for N=55, M=5 (job 299) |
-| B controller | 1 environment around GA | done (`rl/env.py`, `rl/check_env.py` passes) |
-| B | 2 train PPO | running: job 1355 (crosstalk), job 1721 (beat GA, waiting for srvr-1) |
-| B | 2 hand-written controller | one simple version tried (job 1350), worse than GA, dropped |
-| B | 3 ablations by action group | not started |
-| C evaluation | tuned-GA baseline, more points of the regime, 30 test problems, statistics, robustness, other tasks | not started |
+## Progress checklist
+Tick an item as soon as it is done, and say "code ready" vs "run" apart: code that exists but has not run is not a result.
+
+Stage A, baseline
+- [x] Simulator in the paper's configuration (`mplc/optics.py`)
+- [x] WFM and GA reproduce the sorter anchor at N=55, M=5 (job 289)
+- [ ] 28x28 random circuit anchor (user: not for now)
+- [x] GA over 11 problems, noise ~1%, T_max = 1500 (job 299)
+- [x] 78-mode dataset (`mplc/speckle.py`)
+
+Stage B, controller
+- [x] Environment around GA, "do nothing" = the authors' GA exactly (`rl/check_env.py` passes)
+- [x] Hand-written controller tried (job 1350): worse than GA, dropped
+- [x] PPO controller and training script (one GPU since 2026-11-29)
+- [ ] PPO run, reward `crosstalk` (job 1355): training done 2026-11-29, test due ~midnight
+- [ ] PPO run, reward `beat_ga`, the research question (job 1721): waiting for srvr-1
+- [ ] Ablations by action group (step only / weights only / interventions only): no code yet (needs an action mask in `rl/ppo.py`)
+
+Baselines for the comparison
+- [x] WFM and plain GA: run inside every RL test
+- [x] Tuned GA and vanilla GD: code ready (`experiments/tune_baselines.py`, `mplc/gradient_descent.py`), checked tiny
+- [ ] Tuned GA and vanilla GD: run on the cluster (~10 GPU hours)
+
+Stage C, evaluation
+- [x] Five-method comparison, numbers and figures, Wilcoxon with Holm: code ready (`experiments/compare_methods.py`), checked tiny
+- [ ] ... run on the real results (needs 1355, 1721 and the baselines)
+- [x] Robustness to hardware errors (plan's C5: 8-bit phase, +-1 px misalignment): code ready (`compare_methods.py --robustness N`)
+- [ ] ... run
+- [x] Transfer to other sizes without retraining (plan's C4): code ready (`train_rl_controller.py --init-policy ... --rounds 0`)
+- [ ] ... run (after job 1721)
+- [x] Map of the many-modes, few-masks regime (which (N, M) are hard for GA): code ready (`wfm_vs_ga_sorter.py --no-early-stop`)
+- [ ] ... run
+- [ ] 30 test problems per point (code ready: `train_rl_controller.py --resume <run> --test-seeds ...`; tune_baselines takes `--test-seeds`)
+- [ ] Other tasks: OAM sorter, optical circuits
 
 **What we know and don't (2026-11-29):**
 - Known if job 1355's test agrees: RL can push crosstalk below GA's level (validation 1.76% vs 2.03%). Plain GA stays at ~2.03-2.06% however long it runs (job 299, to 2000 iterations), so GA was not at the best design reachable, and a controller found a better one. First real evidence for the idea; still below the plan's 25% (C1).
 - Not known: (1) what job 1355 did to efficiency and the worst mode (it never optimised them); (2) whether RL beats GA on all metrics at once (only job 1721 answers this); (3) whether a tuned GA does as well; (4) whether it holds at other points of the regime; (5) how much efficiency can improve at all: GA ~13%, WFM ~14.5%, and with few masks there may be a physical limit.
 
-**Next, in order:**
-1. When job 1355 finishes (~midnight 2026-11-29): download it and run `python analyse_rl_runs.py outputs/<run 1355>`: does the crosstalk gain hold on the test problems, and what happened to efficiency and the worst mode?
-2. Job 1721 (the research question) runs on srvr-1 after 1355, ~4 days. Then `python analyse_rl_runs.py outputs/<run 1355> outputs/<run 1721>` (local, CPU, ~1-2 min) puts both runs next to GA and WFM, scored the same way, with all figures.
-3. While 1721 runs: a **tuned-GA baseline** (fixed schedules such as a step size that shrinks over time, other beta/gamma), chosen on development problems (seeds 1-10), then run on the same test problems as RL. A few GPU hours.
-4. **Cover the regime:** pick a few (N, M) points with N >> M; for each, check plain GA struggles there, then train per size or test transfer of a trained policy (plan's C4).
-5. The plan's evaluation: 30 test problems per point (`train_rl_controller.py --resume outputs/<run> --test-seeds 0 200 ... 229`; finished test designs are reused; ~19 x 2 designs x ~13 min per run), Wilcoxon with Holm, ablations, robustness (C5: +-1 px misalignment, 8-bit phase).
-6. Later, if time allows: the 28x28 optical circuit, plain gradient descent (Adam) as a further baseline.
+**Next, in order** (the user approves every cluster run first; estimates on one GPU):
+1. When job 1355 finishes (~midnight 2026-11-29): download it, then `python -m experiments.compare_methods outputs/<run 1355>`: does the crosstalk gain hold on the test problems, and what happened to efficiency and the worst mode?
+2. Job 1721 (the research question) runs on srvr-1 after 1355, ~4 days.
+3. Baselines: `experiments/tune_baselines.py` (tuning on development problems 1, 2, then 11 test problems; ~24 + 22 designs, ~10 h). On the first free GPU (srvr-2 is busy until ~2026-12-01).
+4. Map of the regime: `experiments/wfm_vs_ga_sorter.py --modes 28 55 78 --planes 3 4 5 --iterations 1500 --no-early-stop` (18 designs, a few hours): where is GA weak, where is there room?
+5. The full comparison: `python -m experiments.compare_methods outputs/<1355> outputs/<1721> outputs/<tune_baselines> --robustness 3`.
+6. Transfer (C4): `experiments/train_rl_controller.py --init-policy outputs/<1721>/policy_best.pt --n-modes 40 --planes 4 --rounds 0` (and 70 modes, 3 planes); ~35 designs each.
+7. Then: 30 test problems per point, ablations (needs code), other points of the regime, other tasks.
 
 ### The runs
 | Job | What | Where | State (2026-11-29) |
@@ -75,6 +99,8 @@ Last updated: 2026-11-29 (job 1355 near its end, 13% below GA on validation; bea
 - 2026-11-26: the research question above; the `beat_ga` reward; prefer the strongest free GPU; never exclude a node by default, check availability before each submission.
 - 2026-11-26: the 28x28 circuit anchor is not done for now.
 - 2026-11-29: the goal is stated for the whole N >> M regime against the methods in use (see the research question); one GPU per training run (two-GPU code removed, srvr-3 unreliable); the beat-GA run is job 1721 on srvr-1.
+- 2026-11-29: the final comparison is five methods on the same test problems: WFM, vanilla GD, plain GA, tuned GA, RL+GA (`compare_methods.py`). Vanilla GD = GA's objective with equal mode weights, all masks updated at once by Adam from one forward and one backward pass, same budget in propagations (so 3x GA's iterations at 5 planes). Tuned GA = a fixed schedule (step size falling to x step_end, constant beta, gamma), tuned one knob at a time on development problems 1, 2 and chosen by the score over plain GA (the research question; `--select crosstalk` for the match with job 1355). Both use the padded metrics at the same design costs as GA.
+- 2026-11-29: layout: experiments in `experiments/` (run as modules), cluster files in `cluster/`, all ways of playing a design in `rl/designs.py`; `analyse_rl_runs.py` became `compare_methods.py`; a training run no longer draws its own test figures (it calls compare_methods on itself).
 - Environment choices the plan left open (revisit if needed): only beta and gamma are knobs (alpha = 1; the sign update only sees ratios); step changes multiply (per decision in [0.5, 2], total in [1/32, 32]); focus k weights modes by crosstalk_n ** k (None = the authors' efficiency equalisation); the kick hits the plane with the smallest gradient (rms 0.5 rad, ~10 px features); "wfm_sweep" = one WFM iteration from the current masks; the padded measurement after each chunk is not design cost but is counted in `padded_evaluations` (how to charge it is open for Stage C).
 
 ## The project
@@ -103,28 +129,32 @@ All at equal design cost against GA, padded. The `beat_ga` run tests 1-4 togethe
 - **Risks:** reward hacking (audit on held-out problems), RL sample cost, baseline non-reproducibility.
 
 ## Code layout
-Two packages, physics and RL kept apart; experiment scripts at the top level, each paired with its analysis script. A script, its output folder and its job name share one name.
+Two packages, physics and RL kept apart; experiments in `experiments/` (run as modules from the project root, `python -m experiments.<script>`), each with the script that analyses its folders; cluster files in `cluster/`. A script, its output folder and its job name share one name.
 - `mplc/` (physics):
   - `optics.py`: `SystemConfig`, angular-spectrum propagation, the `MPLC` class (forward/backward passes, Fourier lens). Counts "propagations" (all modes across one gap or the lens), the unit of design cost.
   - `sorter.py`: the sorter task. `ensure_data` (builds the 78-mode dataset if missing), `load_speckle_sorter` (first N modes into a `SorterTask`), `make_instance` (new problem by random unitary mixing), `problem(base, seed)` (seed 0 = the original), metrics (crosstalk, efficiency, localised fidelity), `evaluate_padded` / `propagate_padded` (no FFT wrap-around; reuses one larger simulator), `History` (the trace).
   - `speckle.py`: step-index fibre modes, our 23 extra modes and spots, `build_total_dataset` (CPU, ~30 s); the fitted fibre is `FIBRE_CORE_RADIUS_PX`, `FIBRE_V`.
   - `algorithms.py`: the authors' GA (`run_ga`, `GAConfig`) and WFM (`run_wfm`, `WFMConfig`). Frozen. `run_ga` takes an observe-only `on_eval` callback.
-  - `ga_stepper.py`: copy of the authors' GA that runs in chunks (`GAStepper.run(n)`), takes `GASettings` and interventions (`kick`, `set_masks`), reports per-plane gradient size and sign agreement; `propagations_per_iteration`.
+  - `ga_stepper.py`: copy of the authors' GA that runs in chunks (`GAStepper.run(n)`), takes `GASettings` and interventions (`kick`, `set_masks`), reports per-plane gradient size and sign agreement; `objective_gradient`, `propagations_per_iteration`.
+  - `gradient_descent.py`: vanilla GD (`GDStepper`, `GDConfig`): Adam on all masks from one forward and one backward pass, GA's objective with equal mode weights; 2 x planes propagations per iteration.
   - `run_log.py`: helpers for the scripts: run folder, git commit, timestamps, GPU sync, the text tables of `run.log`, `complex_to_rgb` (picture of a complex field).
-- `rl/` (RL layer):
-  - `ga_comparison.py`: the yardstick: `GACurve`, `MarginTracker`, `margins`, `score`; for finished designs `margins_against`, `summary_table`, `verdict`, `complete_trace` (reads runs from before 2026-11-26).
-  - `env.py`: `MPLCEnv` (reset(task) / step(Action)), `Action` (defaults = change nothing), `EnvConfig` (K=25, budget = plain GA's cost for 1500 iterations, reward `crosstalk` or `beat_ga`), `observation_names(reward)` (24 numbers, + 4 margins with `beat_ga`). `env.ga_curve` must be set for `beat_ga`.
-  - `ppo.py`: `ActorCritic`, `ObservationNorm`, `play_episode` (plain GA with model=None), `training_batch` (GAE), `ppo_update`.
-  - `check_env.py`: acceptance check, `python -m rl.check_env` (tiny, CPU, PASS/FAIL).
-- Experiments and their analyses (top level):
-  - `wfm_vs_ga_sorter.py` (Stage A grid) -> `analyse_wfm_vs_ga_sorter.py` (called at the end of the run; `crosstalk_vs_modes.png`, `mode_gallery.png`, `crosstalk_matrix.png`, `convergence.png`; the paper's Fig. 2 values, read by eye, live only here).
-  - `ga_instance_variation.py` (GA on many problems) -> `analyse_instance_variation.py` (`analysis.log`, `stall_analysis.png`).
-  - `train_rl_controller.py --reward beat_ga|crosstalk` (one process, one GPU; `DesignPlayer` plays the designs; train, validate, test against GA and WFM; resumable; `--resume <folder> --test-seeds ...` adds test problems) -> `analyse_rl_runs.py <run> [<run> ...] [--problem k]` (runs side by side: `answer_margins.png`, `final_metrics.png`, `trends_during_design.png`, `training_progress.png`, `controller_behaviour.png`, and from the saved masks `problem_overview.png`, `masks_compared.png`, `outputs_compared.png`, `crosstalk_matrices.png`).
-  - Every run writes one folder `outputs/<script name>_<date_time>[_job<id>]/` with a fixed-structure `run.log` (every number; nothing printed), `.pt` records (plain dicts, `torch.load(weights_only=True)`) and figures. Only `run.log` and figures go into git.
-- Cluster: `cluster_job.sbatch <script>.py [arguments]` (the one job file), `cluster_gpu_check.sh <node>` (2-minute GPU check). See `CLUSTER.md`.
+  - `speckle.py` keeps `captured_power`, unused by the code: it is the check behind "the fibre holds 99.7% of the authors' 55 modes".
+- `rl/` (RL layer, and the playing of every design method):
+  - `ga_comparison.py`: the yardstick: `GACurve`, `MarginTracker`, `margins`, `score`; for finished designs `margins_against`, `margin_statistics` / `summary_table` (Wilcoxon), `holm`, `verdict`, `complete_trace` (reads runs from before 2026-11-26).
+  - `env.py`: `MPLCEnv` (reset(task) / step(Action)), `Action` (defaults = change nothing), `GASchedule` (fixed knob schedule = tuned GA; defaults = the authors' GA), `EnvConfig` (K=25, budget = plain GA's cost for 1500 iterations, reward `crosstalk` or `beat_ga`), `observation_names(reward)` (24 numbers, + 4 margins with `beat_ga`). `env.ga_curve` must be set for `beat_ga`.
+  - `ppo.py`: `ActorCritic`, `ObservationNorm`, `to_env_action`, `training_batch` (GAE), `ppo_update`.
+  - `designs.py`: one design by any method, recorded the same way: `play_episode` (GA: plain, a `GASchedule`, or the controller), `DesignPlayer` (jobs of kind wfm / gd / plain / schedule / policy on one device), `design_job`.
+  - `check_env.py`: acceptance check, `python -m rl.check_env` (tiny, CPU, ~2 min, PASS/FAIL): env = authors' GA, schedule = authors' GA, every action, GD's cost and progress.
+- `experiments/` (each run makes `outputs/<script name>_<date_time>[_job<id>]/` with a fixed-structure `run.log` (every number; nothing printed), `.pt` records (plain dicts, `torch.load(weights_only=True)`) and figures; only `run.log`, `analysis.log` and the figures go into git):
+  - `wfm_vs_ga_sorter.py` (Stage A grid; with `--no-early-stop --iterations 1500` the map of the regime) -> `analyse_wfm_vs_ga_sorter.py` (called at the end; `crosstalk_vs_modes.png`, `mode_gallery.png`, `crosstalk_matrix.png`, `convergence.png`; the paper's Fig. 2 values, read by eye, live only here).
+  - `ga_instance_variation.py` (GA on many problems) -> `analyse_ga_instance_variation.py` (called at the end; `analysis.log`, `crosstalk_traces.png`, `stall_analysis.png`).
+  - `train_rl_controller.py --reward beat_ga|crosstalk` (train, validate, test against GA and WFM; resumable; `--resume <folder> --test-seeds ...` adds test problems; `--init-policy <policy_best.pt> --rounds 0` tests a trained controller at another size, `--rounds N` fine-tunes it; draws `training_curves.png` and calls compare_methods on itself at the end).
+  - `tune_baselines.py` (tuned GA: step_end, then beta, gamma, one at a time; vanilla GD: learning rate; on development problems, chosen by score or crosstalk; then the test problems; resumable, `--resume <folder> --select crosstalk` re-chooses).
+  - `compare_methods.py <folders...> [--problem k] [--robustness N] [--out dir]`: WFM, vanilla GD, plain GA, tuned GA and every RL run on the common test problems. `analysis.log` ([summary] median [IQR] per method, [problems], [answer against plain GA] and [against tuned GA] with Wilcoxon and Holm, [behaviour], [robustness]) and `answer_margins.png`, `answer_vs_tuned_ga.png`, `final_metrics.png`, `trends_during_design.png`, `training_progress.png`, `controller_behaviour.png`, `robustness.png`, `problem_overview.png`, `masks_compared.png`, `outputs_compared.png`, `crosstalk_matrices.png`. Reads runs from older code too (1355, 1721).
+- `cluster/`: `job.sbatch experiments/<script>.py [arguments]` (the one job file; runs the script as a module), `gpu_check.sh <node>` (2-minute GPU check). See `CLUSTER.md`.
 
 ## Folders
-- `mplc/`, `rl/`: code. `outputs/`: one folder per finished run (renamed by the user to the script name, e.g. `outputs/wfm_vs_ga_sorter/`). `data/`: the datasets (gitignored). `context/`: the plan, the paper, explanations.
+- `mplc/`, `rl/`: code packages. `experiments/`: the run and analysis scripts. `cluster/`: the job file and GPU check. `outputs/`: one folder per finished run (renamed by the user to the script name, e.g. `outputs/wfm_vs_ga_sorter/`). `data/`: the datasets (gitignored). `context/`: the plan, the paper, explanations.
 - Context files: `main.pdf` (the 4-page plan, source of truth), `2209.11081v1.pdf` (the GA paper), `MPLC_Conversation.pdf` (the proposal explained, RL and PPO from scratch), `gradient_ascent_phase_mask_design_link.txt`.
 - Local only (gitignored): `jobs.log` (every cluster job), `.idea/`, `__pycache__/`.
 
@@ -133,7 +163,7 @@ Two packages, physics and RL kept apart; experiment scripts at the top level, ea
 - At the start of a session, run `git pull`. At the end, commit and push. Never leave work uncommitted when switching PCs.
 - Keep large outputs (checkpoints, logs, datasets) out of git and out of OneDrive sync churn. Put them in `.gitignore`d folders. No Python environment inside the project folder.
 - Claude's own memory is per-PC. Anything Claude must know on both machines belongs in this file or in the repo, not in memory.
-- Never run project computations locally by default (the laptop has a GPU, but we do not use it). Real runs go to the cluster. A CPU-only PyTorch environment exists only for tiny tests of the code and for analysing results: create it outside OneDrive, e.g. `py -3.12 -m venv C:\Users\yonic\venvs\mplc_cpu`, then `python -m pip install --use-feature=truststore "torch==2.6.0" -r requirements.txt` (the TAU VPN breaks Python's certificate check; `truststore` makes pip use Windows' certificates and must be installed first, from a wheel downloaded with `Invoke-WebRequest`). Run scripts from the project root with `PYTHONPATH` set to it.
+- Never run project computations locally by default (the laptop has a GPU, but we do not use it). Real runs go to the cluster. A CPU-only PyTorch environment exists only for tiny tests of the code and for analysing results: create it outside OneDrive, e.g. `py -3.12 -m venv C:\Users\yonic\venvs\mplc_cpu`, then `python -m pip install --use-feature=truststore "torch==2.6.0" -r requirements.txt` (the TAU VPN breaks Python's certificate check; `truststore` makes pip use Windows' certificates and must be installed first, from a wheel downloaded with `Invoke-WebRequest`). Run everything from the project root as modules: `python -m experiments.<script> ...`, `python -m rl.check_env`.
 
 ## Running on the GPU cluster
 - All technical how-to for the university cluster (SSH, Slurm, upload/submit/poll/download loop) lives in `CLUSTER.md`. Read it before any "run X on the cluster" request and follow it, without asking at each step.

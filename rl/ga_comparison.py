@@ -111,23 +111,40 @@ def margins_against(record: dict, ga_record: dict) -> dict[str, float]:
     return margins(complete_trace(record), GACurve.from_trace(complete_trace(ga_record)))
 
 
-def summary_table(per_problem: list[dict[str, float]]) -> tuple[list[str], list[list[str]]]:
-    """Per metric (and the score): median, min and max margin over GA, on how many problems it is >= 0,
-    and a two-sided Wilcoxon signed-rank test of the margins against 0 (the plan asks for p < 0.01)."""
+def margin_statistics(per_problem: list[dict[str, float]]) -> list[dict]:
+    """Per metric (and the score): median, min and max margin, on how many problems it is >= 0, and a
+    two-sided Wilcoxon signed-rank test of the margins against 0 (the plan asks for p < 0.01)."""
     from scipy.stats import wilcoxon
 
-    rows = []
+    out = []
     for name in [*METRICS, "score"]:
         values = np.array([score(m) if name == "score" else m[name] for m in per_problem])
         p = wilcoxon(values).pvalue if len(values) > 1 and np.any(values != 0) else float("nan")
-        rows.append([name, f"{np.median(values):+.4f}", f"{values.min():+.4f}", f"{values.max():+.4f}",
-                     f"{(values >= 0).sum()}/{len(values)}", f"{p:.3g}"])
-    return ["margin over ga", "median", "min", "max", "problems_>=_ga", "wilcoxon_p"], rows
+        out.append({"metric": name, "median": float(np.median(values)), "min": float(values.min()),
+                    "max": float(values.max()), "at_least": int((values >= 0).sum()), "n": len(values), "p": float(p)})
+    return out
 
 
-def verdict(per_problem: list[dict[str, float]]) -> list[str]:
+def holm(p_values: list[float]) -> list[float]:
+    """Holm-corrected p-values (the plan's correction for testing several things at once); nan stays nan."""
+    order = sorted((p, i) for i, p in enumerate(p_values) if not np.isnan(p))
+    adjusted, running = [float("nan")] * len(p_values), 0.0
+    for rank, (p, i) in enumerate(order):
+        running = max(running, min(1.0, (len(order) - rank) * p))
+        adjusted[i] = running
+    return adjusted
+
+
+def summary_table(per_problem: list[dict[str, float]], reference: str = "ga") -> tuple[list[str], list[list[str]]]:
+    """margin_statistics as a text table."""
+    rows = [[s["metric"], f"{s['median']:+.4f}", f"{s['min']:+.4f}", f"{s['max']:+.4f}", f"{s['at_least']}/{s['n']}", f"{s['p']:.3g}"]
+            for s in margin_statistics(per_problem)]
+    return [f"margin over {reference}", "median", "min", "max", f"problems_>=_{reference}", "wilcoxon_p"], rows
+
+
+def verdict(per_problem: list[dict[str, float]], reference: str = "plain GA") -> list[str]:
     """The research question, problem by problem."""
     at_least = sum(score(m) >= 0 for m in per_problem)
     better = sum(score(m) >= 0 and max(m.values()) > 0 for m in per_problem)
-    return [f"at least as good as plain GA on all four metrics: {at_least}/{len(per_problem)} problems",
+    return [f"at least as good as {reference} on all four metrics: {at_least}/{len(per_problem)} problems",
             f"... and better on at least one of them: {better}/{len(per_problem)}"]

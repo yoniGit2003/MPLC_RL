@@ -1,9 +1,9 @@
 """Train the RL controller (PPO, rl/ppo.py) on the speckle sorter (55 modes, 5 planes by default), then
 test it against plain GA and WFM on problems it never saw.
 
-Research question (rl/ga_comparison.py): at the same design cost, can a controller that steers GA produce
-designs that are at least as good as plain GA on every metric (crosstalk, efficiency, worst-mode
-crosstalk, speed) and better on at least one?
+Research question (CLAUDE.md, rl/ga_comparison.py): at the same design cost, can a controller that
+steers GA produce designs that are at least as good as plain GA on every metric (crosstalk, efficiency,
+worst-mode crosstalk, speed) and better on at least one?
 
 What the controller is trained for (--reward):
   beat_ga    the research question itself: the score = the smallest margin over plain GA on the four
@@ -18,30 +18,35 @@ Phases (a stopped run continues with --resume; finished work is not repeated):
                 validation problems deterministically and is compared with plain GA on the same
                 problems; the best one is kept (policy_best.pt).
   3. test       the best policy, plain GA and WFM on the test problems. Problem 0 is the authors'
-                original set (the Stage A design, wfm_vs_ga_sorter, N=55, M=5); the others are new.
-  4. figures
-Everything runs in one process on one device: the designs on the GPU, the small networks on the CPU.
+                original set (the Stage A design, N=55, M=5); the others are new.
+  4. figures    experiments/compare_methods.py on this run, written into its folder
+Everything runs in one process on one device: the designs on the GPU (rl/designs.py), the small
+networks on the CPU.
+
+Starting from a trained controller (--init-policy outputs/<run>/policy_best.pt), e.g. at another size:
+  --rounds 0   no training: the trained controller as it is, on new problems (zero-shot transfer, plan's C4)
+  --rounds N   N rounds of training first (fine-tuning)
+The reward and the observation scaling come from the saved controller.
 
 All designs get the same design cost: plain GA's for `iterations` iterations (45,005 propagations at 5
 planes); the controller's interventions are paid from it. WFM runs 1000 iterations as in Stage A.
 
 Problem seeds (make_instance), kept apart so that no decision is taken on test problems:
-  1-10 development (Stage A), 100+ validation, 0 and 200+ test, 10000+ training.
+  1-10 development (Stage A, tuned GA), 100+ validation, 0 and 200+ test, 10000+ training.
 
 Everything goes into one folder, outputs/train_rl_controller_<reward>_<date_time>[_job<id>]/:
   run.log                    every number (fixed structure, rewritten after every round and after the test)
   checkpoint.pt              all that is needed to resume: networks, optimiser, observation scaling, history
   policy_best.pt             the trained controller: network weights + observation scaling + its round
   test_<method>_seed<k>.pt   trace, chosen settings, final metrics and masks of each test design
-  test_margins.png           THE answer: RL's margin over plain GA on each metric, per test problem
   training_curves.png        return, crosstalk, margins over GA, interventions, PPO health, per round
-  test_comparison.png        final crosstalk, efficiency and worst mode per test problem: WFM, GA, RL
-  test_traces.png            padded crosstalk against design cost, GA vs RL, every test problem
-  policy_behaviour.png       what the controller does during a design
+  analysis.log, *.png        the test, by compare_methods.py (answer_margins.png is THE answer)
 
-Examples:
-    python train_rl_controller.py --reward beat_ga
-    python train_rl_controller.py --resume outputs/train_rl_controller_beat_ga_2026-11-26_1200_job1400 --rounds 100
+Examples (from the project root):
+    python -m experiments.train_rl_controller --reward beat_ga
+    python -m experiments.train_rl_controller --resume outputs/<run> --rounds 100
+    python -m experiments.train_rl_controller --resume outputs/<run> --test-seeds 0 200 201 ... 229   # 30 test problems
+    python -m experiments.train_rl_controller --init-policy outputs/<run>/policy_best.pt --n-modes 40 --planes 4 --rounds 0
 """
 from __future__ import annotations
 
@@ -59,17 +64,20 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
-from mplc.algorithms import WFMConfig, run_wfm
-from mplc.optics import MPLC, SystemConfig
+from experiments.compare_methods import analyse
+from mplc.optics import SystemConfig
 from mplc.run_log import git_commit, key_values, now, pct, run_folder, table
-from mplc.sorter import DATA_PATH, SorterTask, evaluate_padded, load_speckle_sorter, problem
-from rl.env import PERTURBATIONS, REWARDS, EnvConfig, MPLCEnv, observation_names
+from mplc.sorter import DATA_PATH
+from rl.designs import DesignPlayer, design_job
+from rl.env import PERTURBATIONS, REWARDS, EnvConfig, observation_names
 from rl.ga_comparison import METRICS, GACurve, margins, margins_against, score, summary_table, verdict
-from rl.ppo import ActorCritic, ObservationNorm, PPOConfig, play_episode, ppo_update, training_batch
+from rl.ppo import ActorCritic, ObservationNorm, PPOConfig, ppo_update, training_batch
 
 RUN_NAME = "train_rl_controller"
 TRAIN_SEED_START = 10_000
+DEFAULT_TEST_SEEDS = [0] + list(range(200, 210))
 METHODS = ["wfm", "ga", "rl"]
+KINDS = {"wfm": "wfm", "ga": "plain", "rl": "policy"}
 INTERVENTIONS = PERTURBATIONS[1:]
 
 TRAINING_COLUMNS = [
@@ -100,12 +108,14 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--data", type=Path, default=DATA_PATH, help="built automatically if missing")
     p.add_argument("--out-root", type=Path, default=Path("outputs"))
     p.add_argument("--resume", type=Path, default=None, help="run folder to continue; its settings are reused")
+    p.add_argument("--init-policy", type=Path, default=None,
+                   help="start from this trained controller (a policy_best.pt); its reward replaces --reward")
     p.add_argument("--n-modes", type=int, default=55)
     p.add_argument("--planes", type=int, default=5)
     p.add_argument("--n-px", type=int, default=700)
     p.add_argument("--iterations", type=int, default=1500, help="T_max: the budget is plain GA's cost for this many")
     p.add_argument("--chunk", type=int, default=25, help="K: GA iterations between decisions")
-    p.add_argument("--rounds", type=int, default=60, help="total training rounds (can be raised when resuming)")
+    p.add_argument("--rounds", type=int, default=60, help="total training rounds (can be raised when resuming; 0 = test only)")
     p.add_argument("--episodes-per-round", type=int, default=8)
     p.add_argument("--validate-every", type=int, default=5)
     p.add_argument("--validation-seeds", type=int, nargs="+", default=[100, 101])
@@ -115,58 +125,6 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--single", action="store_true", help="complex64 instead of complex128 (halves memory)")
     p.add_argument("--device", choices=["cuda", "cpu"], default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
-
-
-# ---------------------------------------------------------------- playing designs
-
-class DesignPlayer:
-    """Plays designs on one device; the simulator, the environment and the problem data are built once.
-
-    A job is one design:
-      {"kind": "plain" | "policy" | "wfm", "seed": problem seed, "deterministic": bool, "keep": what to keep}
-      plain    the authors' GA through the environment (Action() at every decision)
-      policy   the controller; sampled actions while training, deterministic for validation and test
-      wfm      wavefront matching, 1000 iterations as in Stage A
-    keep: "decisions" (what PPO needs), "masks" (test designs) or "trace" (only the metrics).
-    """
-
-    def __init__(self, args: dict, device: torch.device):
-        dtype = torch.complex64 if args["single"] else torch.complex128
-        system = SystemConfig(n_px=args["n_px"], n_planes=args["planes"])
-        env_cfg = EnvConfig(chunk_iterations=args["chunk"], budget_iterations=args["iterations"], reward=args["reward"])
-        self.env = MPLCEnv(MPLC(system, device, dtype), env_cfg)
-        self.base = load_speckle_sorter(Path(args["data"]), args["n_modes"], args["n_px"], device, dtype)
-        self.device_name = torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu"
-
-    def play(self, jobs: list[dict], model: ActorCritic, norm: ObservationNorm, ga_curve: GACurve | None) -> list[dict]:
-        self.env.ga_curve = ga_curve
-        return [self._play(job, model, norm) for job in jobs]
-
-    def _play(self, job: dict, model: ActorCritic, norm: ObservationNorm) -> dict:
-        task = problem(self.base, job["seed"])
-        if job["kind"] == "wfm":
-            return self._wfm(task)
-        policy = model if job["kind"] == "policy" else None
-        record = play_episode(self.env, task, policy, norm, deterministic=job["deterministic"],
-                              keep_decisions=job["keep"] == "decisions")
-        if job["keep"] != "masks":
-            record.pop("masks")
-        return record
-
-    def _wfm(self, task: SorterTask) -> dict:
-        mplc = self.env.mplc
-        masks, history = run_wfm(mplc, task, WFMConfig(iterations=1000))
-        with mplc.uncounted():
-            final = evaluate_padded(mplc, masks, task)
-        return {
-            "final": {"crosstalk": final.crosstalk, "efficiency": final.efficiency, "loc_fidelity": final.loc_fidelity,
-                      "worst_crosstalk": final.crosstalk_per_mode.max().item(),
-                      "crosstalk_per_mode": final.crosstalk_per_mode, "efficiency_per_mode": final.efficiency_per_mode},
-            "trace": {"propagations": history.propagations, "crosstalk": history.crosstalk},   # unpadded, every 10 iterations
-            "interventions": {},
-            "propagations": history.propagations_total,
-            "masks": masks.float().cpu(),
-        }
 
 
 # ---------------------------------------------------------------- comparing with GA
@@ -301,84 +259,25 @@ def plot_training(state: dict, path: Path) -> None:
     plt.close(fig)
 
 
-def plot_test(test: dict, folder: Path) -> None:
-    seeds = [s for s in test if all(m in test[s] for m in METHODS)]
-    if not seeds:
-        return
-    colours = {"wfm": "tab:green", "ga": "tab:red", "rl": "tab:blue"}
-    x = np.arange(len(seeds))
-    labels = [str(s) for s in seeds]
-
-    # The answer: margins over GA per test problem.
-    per_problem = [margins_against(test[s]["rl"], test[s]["ga"]) for s in seeds]
-    fig, ax = plt.subplots(figsize=(11, 4.5))
-    for j, m in enumerate(METRICS):
-        ax.plot(x + (j - 1.5) * 0.15, [p[m] for p in per_problem], "o", label=m)
-    ax.plot(x, [score(p) for p in per_problem], "k_", ms=20, mew=2, label="score (smallest margin)")
-    ax.axhline(0, color="grey", lw=1)
-    ax.set(title="RL against plain GA on each test problem (> 0: RL better; all >= 0: RL at least as good on every metric)",
-           xticks=x, xticklabels=labels, xlabel="test problem (seed)", ylabel="margin  (log-ratio)")
-    ax.grid(alpha=0.3)
-    ax.legend(fontsize=8)
-    fig.tight_layout()
-    fig.savefig(folder / "test_margins.png", dpi=150)
-    plt.close(fig)
-
-    fig, ax = plt.subplots(1, 3, figsize=(15, 4.2))
-    for i, (key, title, log) in enumerate([("crosstalk", "Final crosstalk (%)", True), ("efficiency", "Efficiency (%)", False),
-                                           ("worst_crosstalk", "Worst-mode crosstalk (%)", True)]):
-        for j, m in enumerate(METHODS):
-            ax[i].plot(x + (j - 1) * 0.2, [100 * test[s][m]["final"][key] for s in seeds], "o", color=colours[m], label=m.upper())
-        ax[i].set(title=title, xticks=x, xticklabels=labels, xlabel="test problem (seed)", yscale="log" if log else "linear")
-        ax[i].grid(alpha=0.3, which="both")
-    ax[0].legend()
-    fig.tight_layout()
-    fig.savefig(folder / "test_comparison.png", dpi=150)
-    plt.close(fig)
-
-    fig, ax = plt.subplots(figsize=(8, 5))
-    for i, s in enumerate(seeds):
-        for m in ("ga", "rl"):
-            t = test[s][m]["trace"]
-            ax.plot(t["propagations"][1:], [100 * c for c in t["crosstalk"][1:]], color=colours[m], alpha=0.5,
-                    label=m.upper() if i == 0 else None)
-    ax.set(title="Padded crosstalk during design", xlabel="design cost (propagations)", ylabel="%", yscale="log")
-    ax.grid(alpha=0.3, which="both")
-    ax.legend()
-    fig.tight_layout()
-    fig.savefig(folder / "test_traces.png", dpi=150)
-    plt.close(fig)
-
-    fig, ax = plt.subplots(2, 3, figsize=(15, 7))
-    panels = [("step_scale", "Step size (relative to the authors')", True), ("beta", "beta (crosstalk penalty)", False),
-              ("gamma", "gamma (background weight)", False), ("focus", "focus strength (-1 = authors' rule)", False)]
-    for a, (key, title, log) in zip(ax.flat, panels):
-        for s in seeds:
-            st = test[s]["rl"]["settings"]
-            a.plot(st["budget_used"], st[key], color="tab:blue", alpha=0.5)
-        a.set(title=title, xlabel="design budget used", yscale="log" if log else "linear")
-    a = ax.flat[4]
-    for k, p in enumerate(INTERVENTIONS):
-        used = [b for s in seeds for b, q in zip(test[s]["rl"]["settings"]["budget_used"], test[s]["rl"]["settings"]["perturbation"]) if q == p]
-        a.scatter(used, [k] * len(used), s=12)
-    a.set(title="Interventions (all test problems)", xlabel="design budget used", yticks=range(len(INTERVENTIONS)),
-          yticklabels=INTERVENTIONS, ylim=(-0.5, len(INTERVENTIONS) - 0.5), xlim=(0, 1))
-    ax.flat[5].axis("off")
-    for a in ax.flat[:5]:
-        a.grid(alpha=0.3)
-    fig.tight_layout()
-    fig.savefig(folder / "policy_behaviour.png", dpi=150)
-    plt.close(fig)
-
-
 # ---------------------------------------------------------------- main
 
-def job(kind: str, seed: int, deterministic: bool = True, keep: str = "trace") -> dict:
-    return {"kind": kind, "seed": seed, "deterministic": deterministic, "keep": keep}
+def load_policy(path: Path, hidden: int) -> tuple[ActorCritic, ObservationNorm, dict]:
+    """A saved controller (policy_best.pt): the network, its observation scaling, and what else was saved."""
+    saved = torch.load(path, weights_only=True)
+    reward = saved.get("reward", "crosstalk")   # job 1355's file has no reward: it trained on crosstalk
+    n_obs = len(observation_names(reward))
+    if len(saved["observation_names"]) != n_obs:
+        raise ValueError(f"{path}: the controller sees {len(saved['observation_names'])} numbers, the {reward} reward {n_obs}")
+    model, norm = ActorCritic(n_obs, hidden), ObservationNorm(n_obs)
+    model.load_state_dict(saved["model"])
+    norm.load_state_dict(saved["obs_norm"])
+    return model, norm, {**saved, "reward": reward}
 
 
 def main() -> None:
     cli = parse_args()
+    hidden = PPOConfig.hidden
+    start_policy = None
     if cli.resume:
         folder = cli.resume
         checkpoint = torch.load(folder / "checkpoint.pt", weights_only=True)
@@ -388,10 +287,13 @@ def main() -> None:
         if cli.test_seeds is not None:   # e.g. more test problems for a finished run; finished ones are reused
             args["test_seeds"] = sorted(set(saved["test_seeds"]) | set(cli.test_seeds))
     else:
-        folder = run_folder(cli.out_root, f"{RUN_NAME}_{cli.reward}")
         checkpoint = None
         args = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(cli).items() if k != "resume"}
-        args["test_seeds"] = cli.test_seeds or [0] + list(range(200, 210))
+        args["test_seeds"] = cli.test_seeds or DEFAULT_TEST_SEEDS
+        if cli.init_policy:
+            start_policy = load_policy(cli.init_policy, hidden)
+            args["reward"] = start_policy[2]["reward"]
+        folder = run_folder(cli.out_root, f"{RUN_NAME}_{args['reward']}")
     log_path = folder / "run.log"
     torch.manual_seed(args["seed"])
 
@@ -399,9 +301,8 @@ def main() -> None:
     system = SystemConfig(n_px=args["n_px"], n_planes=args["planes"])
     env_cfg = EnvConfig(chunk_iterations=args["chunk"], budget_iterations=args["iterations"], reward=args["reward"])
     n_obs = len(observation_names(args["reward"]))
-    model = ActorCritic(n_obs, ppo_cfg.hidden)
+    model, norm = (start_policy[0], start_policy[1]) if start_policy else (ActorCritic(n_obs, hidden), ObservationNorm(n_obs))
     optimizer = torch.optim.Adam(model.parameters(), lr=ppo_cfg.learning_rate)
-    norm = ObservationNorm(n_obs)
     state = {"args": args, "round": 0, "train_episodes": 0, "history": [], "validation_ga": None, "best_validation": None}
     if checkpoint:
         model.load_state_dict(checkpoint["model"])
@@ -415,7 +316,7 @@ def main() -> None:
         "slurm_job_id": os.environ.get("SLURM_JOB_ID", ""), "host": platform.node(),
         "device": player.device_name, "torch": torch.__version__, "single_precision": args["single"],
         "reward": args["reward"], "N": args["n_modes"], "M": args["planes"],
-        "policy_parameters": sum(p.numel() for p in model.parameters()),
+        "init_policy": args.get("init_policy") or "", "policy_parameters": sum(p.numel() for p in model.parameters()),
     }
     test: dict[int, dict] = {}
 
@@ -432,7 +333,7 @@ def main() -> None:
         # 1. baseline: plain GA on the validation problems, and the reference GA curve from it
         if state.get("validation_ga") is None:
             log("baseline: plain GA on the validation problems")
-            records = player.play([job("plain", s) for s in args["validation_seeds"]], model, norm, None)
+            records = player.play([design_job("plain", s) for s in args["validation_seeds"]])
             state["validation_ga"] = {s: r["trace"] for s, r in zip(args["validation_seeds"], records)}
             save_checkpoint()
         ga_curve = GACurve.average(list(state["validation_ga"].values()))
@@ -442,7 +343,7 @@ def main() -> None:
             log(f"training round {state['round'] + 1} of {args['rounds']}")
             start = time.perf_counter()
             seeds = range(TRAIN_SEED_START + state["train_episodes"], TRAIN_SEED_START + state["train_episodes"] + args["episodes_per_round"])
-            episodes = player.play([job("policy", s, deterministic=False, keep="decisions") for s in seeds], model, norm, ga_curve)
+            episodes = player.play([design_job("policy", s, deterministic=False, keep="decisions") for s in seeds], model, norm, ga_curve)
             for e in episodes:
                 for s in e["steps"]:
                     norm.update(s["raw_obs"])   # after playing: every decision this round used the same scaling
@@ -452,7 +353,7 @@ def main() -> None:
 
             validation = None
             if state["round"] % args["validate_every"] == 0 or state["round"] == args["rounds"]:
-                records = player.play([job("policy", s) for s in args["validation_seeds"]], model, norm, ga_curve)
+                records = player.play([design_job("policy", s) for s in args["validation_seeds"]], model, norm, ga_curve)
                 per_problem = [margins(r["trace"], GACurve.from_trace(state["validation_ga"][s]))
                                for s, r in zip(args["validation_seeds"], records)]
                 validation = {"crosstalk": float(np.mean([r["final"]["crosstalk"] for r in records])),
@@ -486,13 +387,9 @@ def main() -> None:
         # 3. test: the best policy (or the latest, if none was validated) against plain GA and WFM
         best, best_norm, best_round = model, norm, state["round"]
         if (folder / "policy_best.pt").exists():
-            saved_policy = torch.load(folder / "policy_best.pt", weights_only=True)
-            best, best_norm = ActorCritic(n_obs, ppo_cfg.hidden), ObservationNorm(n_obs)
-            best.load_state_dict(saved_policy["model"])
-            best_norm.load_state_dict(saved_policy["obs_norm"])
+            best, best_norm, saved_policy = load_policy(folder / "policy_best.pt", hidden)
             best_round = saved_policy["round"]
 
-        kinds = {"wfm": "wfm", "ga": "plain", "rl": "policy"}
         todo = []
         for seed in args["test_seeds"]:
             test[seed] = {}
@@ -506,7 +403,7 @@ def main() -> None:
                     test[seed][method] = record
         if todo:
             log(f"test: {len(todo)} designs")
-            records = player.play([job(kinds[m], s, keep="masks") for s, m in todo], best, best_norm, ga_curve)
+            records = player.play([design_job(KINDS[m], s, keep="masks") for s, m in todo], best, best_norm, ga_curve)
             for (seed, method), record in zip(todo, records):
                 record.pop("steps", None)
                 if method == "rl":
@@ -514,9 +411,10 @@ def main() -> None:
                 torch.save(record, folder / f"test_{method}_seed{seed}.pt")
                 test[seed][method] = record
 
-        # 4. figures
+        # 4. figures: the training curves, and the test analysed as for any finished run
         plot_training(state, folder / "training_curves.png")
-        plot_test(test, folder)
+        log("figures")
+        analyse([folder], out=folder)
     finally:
         run_info["finished"] = now()
         log("finished" if all(len(test.get(s, {})) == len(METHODS) for s in args["test_seeds"]) else "stopped")

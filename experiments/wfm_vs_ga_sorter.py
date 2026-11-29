@@ -8,9 +8,14 @@ Everything goes into one folder, outputs/wfm_vs_ga_sorter_<date_time>[_job<slurm
 The log has a fixed structure that depends only on the run. It is rewritten after every
 design, so a run that stops early still leaves a valid log of what finished.
 
-Examples:
-    python wfm_vs_ga_sorter.py                                # full grid (default)
-    python wfm_vs_ga_sorter.py --modes 55 --planes 5          # one design per method
+Uses: Stage A (job 289: the paper's grid, GA with early stop) and the map of the many-modes,
+few-masks regime (which (N, M) are hard for GA?), with the RL runs' rules: --no-early-stop
+--iterations 1500. N goes up to 78 (the 78-mode dataset); only the original set of modes (seed 0).
+
+Examples (from the project root):
+    python -m experiments.wfm_vs_ga_sorter                                 # Stage A grid (default)
+    python -m experiments.wfm_vs_ga_sorter --modes 55 --planes 5           # one design per method
+    python -m experiments.wfm_vs_ga_sorter --modes 28 55 78 --planes 3 4 5 --iterations 1500 --no-early-stop
 """
 from __future__ import annotations
 
@@ -23,7 +28,7 @@ from pathlib import Path
 
 import torch
 
-from analyse_wfm_vs_ga_sorter import make_figures
+from experiments.analyse_wfm_vs_ga_sorter import make_figures
 from mplc.algorithms import GAConfig, WFMConfig, run_ga, run_wfm
 from mplc.optics import MPLC, SystemConfig
 from mplc.run_log import git_commit, key_values, now, pct, run_folder, synchronize, table
@@ -59,6 +64,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--planes", type=int, nargs="+", default=DEFAULT_PLANES)
     p.add_argument("--n-px", type=int, default=700)
     p.add_argument("--iterations", type=int, default=1000, help="upper limit; GA stops early once converged")
+    p.add_argument("--no-early-stop", action="store_true", help="GA always runs all iterations (as in the RL runs)")
     p.add_argument("--algorithms", nargs="+", choices=list(RUNNERS), default=list(RUNNERS))
     p.add_argument("--single", action="store_true", help="complex64 instead of complex128 (halves memory)")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
@@ -83,9 +89,8 @@ def gallery_modes(n_modes: int) -> list[int]:
 
 # ---------------------------------------------------------------- one design
 
-def design(method: str, mplc: MPLC, task: SorterTask, iterations: int, device: torch.device):
-    run, config_class = RUNNERS[method]
-    cfg = config_class(iterations=iterations)
+def design(method: str, mplc: MPLC, task: SorterTask, cfg, device: torch.device):
+    run = RUNNERS[method][0]
     synchronize(device)
     start = time.perf_counter()
     masks, history = run(mplc, task, cfg)
@@ -165,6 +170,8 @@ def main() -> None:
     log_path = folder / "run.log"
 
     configs = {m: RUNNERS[m][1](iterations=args.iterations) for m in args.algorithms}
+    if args.no_early_stop and "GA" in configs:
+        configs["GA"].early_stop = False
     total = len(modes) * len(planes) * len(args.algorithms)
     run_info = {
         "started": now(),
@@ -200,7 +207,7 @@ def main() -> None:
         for n in modes:
             task = first_modes(full_task, n)
             for method in args.algorithms:
-                cfg, masks, history, final, wall = design(method, mplc, task, args.iterations, device)
+                cfg, masks, history, final, wall = design(method, mplc, task, configs[method], device)
                 row = result_row(method, n, m, args.n_px, history, final, wall)
                 rows.append(row)
 

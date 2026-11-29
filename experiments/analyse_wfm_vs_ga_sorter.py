@@ -1,6 +1,6 @@
 """Figures for a run folder of wfm_vs_ga_sorter.py, built only from its saved .pt files.
 
-    python analyse_wfm_vs_ga_sorter.py outputs/<run folder>
+    python -m experiments.analyse_wfm_vs_ga_sorter outputs/<run folder>
 
 wfm_vs_ga_sorter.py calls this at the end of a run; rerun it any time to restyle the plots
 without redoing the designs. It writes:
@@ -206,5 +206,5 @@ def make_figures(folder: str | Path) -> list[str]:
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("usage: python analyse_wfm_vs_ga_sorter.py <run folder>")
+        sys.exit("usage: python -m experiments.analyse_wfm_vs_ga_sorter <run folder>")
     make_figures(sys.argv[1])

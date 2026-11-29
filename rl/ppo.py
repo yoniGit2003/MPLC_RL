@@ -4,7 +4,7 @@
   critic  observation -> V, the sum of rewards still expected from here (see the rewards in rl/env.py)
 
 Training repeats rounds of:
-  1. play episodes with the current policy; it samples its actions, so it explores,
+  1. play episodes with the current policy (rl/designs.py); it samples its actions, so it explores,
   2. for every decision, compute the advantage: how much better things went than the critic
      expected (GAE, Schulman et al., 2016),
   3. update both networks for a few passes over these decisions with PPO's clipped objective:
@@ -28,9 +28,7 @@ import torch
 from torch import nn
 from torch.distributions import Categorical, Normal
 
-from mplc.sorter import SorterTask
-
-from .env import PERTURBATIONS, Action, MPLCEnv
+from .env import PERTURBATIONS, Action
 
 # Continuous action parts: (name, "change nothing" value, starting spread of the exploration).
 CONTINUOUS = [
@@ -138,68 +136,6 @@ class ObservationNorm:
 
     def load_state_dict(self, d: dict) -> None:
         self.count, self.mean, self.var = d["count"], d["mean"].numpy(), d["var"].numpy()
-
-
-# ---------------------------------------------------------------- playing
-
-def play_episode(env: MPLCEnv, task: SorterTask, model: ActorCritic | None = None, norm: ObservationNorm | None = None,
-                 deterministic: bool = False, keep_decisions: bool = False) -> dict:
-    """One design of `task`. With model=None it is plain GA (Action() at every decision).
-
-    keep_decisions=True keeps what PPO needs for every decision (observation raw and scaled, action,
-    log-probability, value, reward). The observation scaling is not changed here.
-    Returns the per-pause trace (padded metrics), the settings chosen, and the final result.
-    """
-    raw = env.reset(task)
-    worst = env.metrics.crosstalk_per_mode.max().item()
-    trace = {"propagations": [env.ga.propagations], "crosstalk": [env.metrics.crosstalk],
-             "efficiency": [env.metrics.efficiency], "worst_crosstalk": [worst]}
-    settings = {"budget_used": [], "step_scale": [], "beta": [], "gamma": [], "focus": [], "perturbation": []}
-    steps = []
-    done = False
-    while not done:
-        decision = None
-        if model is None:
-            action = Action()
-        else:
-            obs = norm(raw)
-            decision = model.act(obs, deterministic)
-            action = to_env_action(decision["continuous"], decision["weighting"], decision["intervention"])
-
-        budget_used = env.ga.propagations / env.budget
-        raw_before = raw
-        raw, reward, done, info = env.step(action)
-
-        if keep_decisions:
-            steps.append({"raw_obs": raw_before, "obs": obs, "reward": reward, **decision})
-        s = env.ga.settings
-        settings["budget_used"].append(budget_used)
-        settings["step_scale"].append(s.step_scale)
-        settings["beta"].append(s.beta)
-        settings["gamma"].append(s.gamma)
-        settings["focus"].append(-1.0 if s.focus is None else s.focus)
-        settings["perturbation"].append(action.perturbation)
-        trace["propagations"].append(info["propagations"])
-        trace["crosstalk"].append(env.metrics.crosstalk)
-        trace["efficiency"].append(env.metrics.efficiency)
-        trace["worst_crosstalk"].append(env.metrics.crosstalk_per_mode.max().item())
-
-    final = env.metrics
-    return {
-        "steps": steps,
-        "trace": trace,
-        "settings": settings,
-        "final": {
-            "crosstalk": final.crosstalk, "efficiency": final.efficiency, "loc_fidelity": final.loc_fidelity,
-            "worst_crosstalk": final.crosstalk_per_mode.max().item(),
-            "crosstalk_per_mode": final.crosstalk_per_mode, "efficiency_per_mode": final.efficiency_per_mode,
-        },
-        "return": sum(s["reward"] for s in steps) if keep_decisions else None,
-        "interventions": {p: settings["perturbation"].count(p) for p in PERTURBATIONS[1:]},
-        "propagations": info["propagations"],
-        "iterations": info["iteration"],
-        "masks": env.ga.masks.float().cpu(),
-    }
 
 
 # ---------------------------------------------------------------- learning

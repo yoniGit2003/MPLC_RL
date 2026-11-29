@@ -8,6 +8,7 @@ outputs/*
 !outputs/*/
 outputs/*/*
 !outputs/*/run.log
+!outputs/*/analysis.log
 !outputs/*/*.png
 checkpoints/
 runs/

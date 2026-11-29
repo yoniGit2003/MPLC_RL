@@ -12,12 +12,12 @@ other seeds.
 Everything goes into one folder, outputs/ga_instance_variation_<date_time>[_job<slurm id>]/:
   run.log                  every number from the run (nothing is printed to the console)
   instance<k>.pt           masks, traces and final metrics of instance k
-  crosstalk_traces.png     all curves overlaid
+  analysis.log, *.png      made at the end by analyse_ga_instance_variation.py
 The log is rewritten after every instance, so a run that stops early still leaves a valid log.
 
-Examples:
-    python ga_instance_variation.py                         # 11 instances, 2000 iterations
-    python ga_instance_variation.py --seeds 0 1 --iterations 200
+Examples (from the project root):
+    python -m experiments.ga_instance_variation                         # 11 instances, 2000 iterations
+    python -m experiments.ga_instance_variation --seeds 0 1 --iterations 200
 """
 from __future__ import annotations
 
@@ -28,19 +28,15 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import torch
 
+from experiments.analyse_ga_instance_variation import TARGET_CROSSTALK, analyse_folder
 from mplc.algorithms import GAConfig, run_ga
 from mplc.optics import MPLC, SystemConfig
 from mplc.run_log import git_commit, key_values, now, pct, run_folder, synchronize, table
-from mplc.sorter import DATA_PATH, SorterTask, evaluate_padded, load_speckle_sorter, make_instance
+from mplc.sorter import DATA_PATH, SorterTask, evaluate_padded, load_speckle_sorter, problem
 
 RUN_NAME = "ga_instance_variation"
-TARGET_CROSSTALK = 0.05
 
 RESULT_COLUMNS = [
     "instance", "kind", "iterations", "propagations", "crosstalk_pct", "unpadded_crosstalk_pct",
@@ -76,7 +72,7 @@ def parse_args() -> argparse.Namespace:
 
 def design_instance(seed: int, base_task: SorterTask, mplc: MPLC, cfg: GAConfig, padded_every: int) -> dict:
     """Run GA on one instance. Returns everything worth keeping as one record."""
-    task = base_task if seed == 0 else make_instance(base_task, seed)
+    task = problem(base_task, seed)
 
     padded_trace = []  # (iteration, padded crosstalk, padded efficiency)
 
@@ -121,7 +117,7 @@ def result_row(r: dict) -> list[str]:
     ]
 
 
-# ---------------------------------------------------------------- log and figure
+# ---------------------------------------------------------------- log
 
 def summary_lines(records: list[dict]) -> list[str]:
     """Spread of the final crosstalk over the mixed instances, next to the original one."""
@@ -173,27 +169,6 @@ def write_log(path: Path, run_info: dict, system: SystemConfig, cfg: GAConfig, r
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def make_figure(records: list[dict], path: Path) -> None:
-    fig, (left, right) = plt.subplots(1, 2, figsize=(12, 4.5))
-    for r in records:
-        original = r["kind"] == "original"
-        style = dict(color="tab:red" if original else "tab:blue", alpha=1.0 if original else 0.5,
-                     lw=2 if original else 1, label="original set" if original else None)
-        h = r["history"]
-        left.plot(h["propagations"], [100 * c for c in h["crosstalk"]], **style)
-        right.plot([t[0] for t in r["padded_trace"]], [100 * t[1] for t in r["padded_trace"]], **style)
-    left.set(title="Crosstalk during design (unpadded)", xlabel="design cost (propagations)", ylabel="average crosstalk (%)", yscale="log")
-    right.set(title="Crosstalk at checkpoints (padded)", xlabel="iteration", ylabel="average crosstalk (%)", yscale="log")
-    left.axhline(100 * TARGET_CROSSTALK, color="grey", ls="--", lw=0.8)
-    for ax in (left, right):
-        ax.grid(alpha=0.3)
-    if any(r["kind"] == "original" for r in records):
-        left.legend()
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
-
-
 # ---------------------------------------------------------------- main
 
 def main() -> None:
@@ -238,7 +213,7 @@ def main() -> None:
             log()
             if device.type == "cuda":
                 torch.cuda.empty_cache()
-        make_figure(records, folder / "crosstalk_traces.png")
+        analyse_folder(folder)
     finally:
         run_info["finished"] = now()
         log()
