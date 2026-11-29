@@ -20,8 +20,7 @@ Phases (a stopped run continues with --resume; finished work is not repeated):
   3. test       the best policy, plain GA and WFM on the test problems. Problem 0 is the authors'
                 original set (the Stage A design, wfm_vs_ga_sorter, N=55, M=5); the others are new.
   4. figures
-Episodes are played on --workers devices at once (rl/parallel.py), e.g. the two GPUs of srvr-3; the
-learning runs in the main process.
+Everything runs in one process on one device: the designs on the GPU, the small networks on the CPU.
 
 All designs get the same design cost: plain GA's for `iterations` iterations (45,005 propagations at 5
 planes); the controller's interventions are paid from it. WFM runs 1000 iterations as in Stage A.
@@ -41,7 +40,7 @@ Everything goes into one folder, outputs/train_rl_controller_<reward>_<date_time
   policy_behaviour.png       what the controller does during a design
 
 Examples:
-    python train_rl_controller.py --reward beat_ga --workers 2
+    python train_rl_controller.py --reward beat_ga
     python train_rl_controller.py --resume outputs/train_rl_controller_beat_ga_2026-11-26_1200_job1400 --rounds 100
 """
 from __future__ import annotations
@@ -60,13 +59,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
-from mplc.optics import SystemConfig
+from mplc.algorithms import WFMConfig, run_wfm
+from mplc.optics import MPLC, SystemConfig
 from mplc.run_log import git_commit, key_values, now, pct, run_folder, table
-from mplc.sorter import DATA_PATH
-from rl.env import PERTURBATIONS, REWARDS, EnvConfig, observation_names
+from mplc.sorter import DATA_PATH, SorterTask, evaluate_padded, load_speckle_sorter, problem
+from rl.env import PERTURBATIONS, REWARDS, EnvConfig, MPLCEnv, observation_names
 from rl.ga_comparison import METRICS, GACurve, margins, margins_against, score, summary_table, verdict
-from rl.parallel import EpisodePlayers
-from rl.ppo import ActorCritic, ObservationNorm, PPOConfig, ppo_update, training_batch
+from rl.ppo import ActorCritic, ObservationNorm, PPOConfig, play_episode, ppo_update, training_batch
 
 RUN_NAME = "train_rl_controller"
 TRAIN_SEED_START = 10_000
@@ -98,7 +97,6 @@ DEFINITIONS = [
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--reward", choices=REWARDS, default="beat_ga")
-    p.add_argument("--workers", type=int, default=1, help="devices that play episodes at once (GPUs 0..workers-1)")
     p.add_argument("--data", type=Path, default=DATA_PATH, help="built automatically if missing")
     p.add_argument("--out-root", type=Path, default=Path("outputs"))
     p.add_argument("--resume", type=Path, default=None, help="run folder to continue; its settings are reused")
@@ -117,6 +115,58 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--single", action="store_true", help="complex64 instead of complex128 (halves memory)")
     p.add_argument("--device", choices=["cuda", "cpu"], default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
+
+
+# ---------------------------------------------------------------- playing designs
+
+class DesignPlayer:
+    """Plays designs on one device; the simulator, the environment and the problem data are built once.
+
+    A job is one design:
+      {"kind": "plain" | "policy" | "wfm", "seed": problem seed, "deterministic": bool, "keep": what to keep}
+      plain    the authors' GA through the environment (Action() at every decision)
+      policy   the controller; sampled actions while training, deterministic for validation and test
+      wfm      wavefront matching, 1000 iterations as in Stage A
+    keep: "decisions" (what PPO needs), "masks" (test designs) or "trace" (only the metrics).
+    """
+
+    def __init__(self, args: dict, device: torch.device):
+        dtype = torch.complex64 if args["single"] else torch.complex128
+        system = SystemConfig(n_px=args["n_px"], n_planes=args["planes"])
+        env_cfg = EnvConfig(chunk_iterations=args["chunk"], budget_iterations=args["iterations"], reward=args["reward"])
+        self.env = MPLCEnv(MPLC(system, device, dtype), env_cfg)
+        self.base = load_speckle_sorter(Path(args["data"]), args["n_modes"], args["n_px"], device, dtype)
+        self.device_name = torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu"
+
+    def play(self, jobs: list[dict], model: ActorCritic, norm: ObservationNorm, ga_curve: GACurve | None) -> list[dict]:
+        self.env.ga_curve = ga_curve
+        return [self._play(job, model, norm) for job in jobs]
+
+    def _play(self, job: dict, model: ActorCritic, norm: ObservationNorm) -> dict:
+        task = problem(self.base, job["seed"])
+        if job["kind"] == "wfm":
+            return self._wfm(task)
+        policy = model if job["kind"] == "policy" else None
+        record = play_episode(self.env, task, policy, norm, deterministic=job["deterministic"],
+                              keep_decisions=job["keep"] == "decisions")
+        if job["keep"] != "masks":
+            record.pop("masks")
+        return record
+
+    def _wfm(self, task: SorterTask) -> dict:
+        mplc = self.env.mplc
+        masks, history = run_wfm(mplc, task, WFMConfig(iterations=1000))
+        with mplc.uncounted():
+            final = evaluate_padded(mplc, masks, task)
+        return {
+            "final": {"crosstalk": final.crosstalk, "efficiency": final.efficiency, "loc_fidelity": final.loc_fidelity,
+                      "worst_crosstalk": final.crosstalk_per_mode.max().item(),
+                      "crosstalk_per_mode": final.crosstalk_per_mode, "efficiency_per_mode": final.efficiency_per_mode},
+            "trace": {"propagations": history.propagations, "crosstalk": history.crosstalk},   # unpadded, every 10 iterations
+            "interventions": {},
+            "propagations": history.propagations_total,
+            "masks": masks.float().cpu(),
+        }
 
 
 # ---------------------------------------------------------------- comparing with GA
@@ -332,8 +382,9 @@ def main() -> None:
     if cli.resume:
         folder = cli.resume
         checkpoint = torch.load(folder / "checkpoint.pt", weights_only=True)
-        saved = {"reward": "crosstalk", "workers": 1, **checkpoint["state"]["args"]}   # runs before --reward existed
-        args = {**saved, "rounds": cli.rounds, "device": cli.device, "workers": cli.workers}
+        saved = {"reward": "crosstalk", **checkpoint["state"]["args"]}   # runs before --reward existed trained on crosstalk
+        saved.pop("workers", None)   # runs from when episodes could be played on several GPUs
+        args = {**saved, "rounds": cli.rounds, "device": cli.device}
         if cli.test_seeds is not None:   # e.g. more test problems for a finished run; finished ones are reused
             args["test_seeds"] = sorted(set(saved["test_seeds"]) | set(cli.test_seeds))
     else:
@@ -358,12 +409,11 @@ def main() -> None:
         norm.load_state_dict(checkpoint["obs_norm"])
         state = {**state, **checkpoint["state"], "args": args}
 
-    devices = [f"cuda:{i}" for i in range(args["workers"])] if args["device"] == "cuda" else ["cpu"] * args["workers"]
-    players = EpisodePlayers(devices, {**args, "hidden": ppo_cfg.hidden})
+    player = DesignPlayer(args, torch.device(args["device"]))
     run_info = {
         "started": now(), "finished": "", "phase": "", "git_commit": git_commit(),
         "slurm_job_id": os.environ.get("SLURM_JOB_ID", ""), "host": platform.node(),
-        "devices": ", ".join(players.device_names), "torch": torch.__version__, "single_precision": args["single"],
+        "device": player.device_name, "torch": torch.__version__, "single_precision": args["single"],
         "reward": args["reward"], "N": args["n_modes"], "M": args["planes"],
         "policy_parameters": sum(p.numel() for p in model.parameters()),
     }
@@ -382,7 +432,7 @@ def main() -> None:
         # 1. baseline: plain GA on the validation problems, and the reference GA curve from it
         if state.get("validation_ga") is None:
             log("baseline: plain GA on the validation problems")
-            records = players.play([job("plain", s) for s in args["validation_seeds"]], model, norm, None)
+            records = player.play([job("plain", s) for s in args["validation_seeds"]], model, norm, None)
             state["validation_ga"] = {s: r["trace"] for s, r in zip(args["validation_seeds"], records)}
             save_checkpoint()
         ga_curve = GACurve.average(list(state["validation_ga"].values()))
@@ -392,7 +442,7 @@ def main() -> None:
             log(f"training round {state['round'] + 1} of {args['rounds']}")
             start = time.perf_counter()
             seeds = range(TRAIN_SEED_START + state["train_episodes"], TRAIN_SEED_START + state["train_episodes"] + args["episodes_per_round"])
-            episodes = players.play([job("policy", s, deterministic=False, keep="decisions") for s in seeds], model, norm, ga_curve)
+            episodes = player.play([job("policy", s, deterministic=False, keep="decisions") for s in seeds], model, norm, ga_curve)
             for e in episodes:
                 for s in e["steps"]:
                     norm.update(s["raw_obs"])   # after playing: every decision this round used the same scaling
@@ -402,7 +452,7 @@ def main() -> None:
 
             validation = None
             if state["round"] % args["validate_every"] == 0 or state["round"] == args["rounds"]:
-                records = players.play([job("policy", s) for s in args["validation_seeds"]], model, norm, ga_curve)
+                records = player.play([job("policy", s) for s in args["validation_seeds"]], model, norm, ga_curve)
                 per_problem = [margins(r["trace"], GACurve.from_trace(state["validation_ga"][s]))
                                for s, r in zip(args["validation_seeds"], records)]
                 validation = {"crosstalk": float(np.mean([r["final"]["crosstalk"] for r in records])),
@@ -455,8 +505,8 @@ def main() -> None:
                 else:
                     test[seed][method] = record
         if todo:
-            log(f"test: {len(todo)} designs on {len(devices)} device(s)")
-            records = players.play([job(kinds[m], s, keep="masks") for s, m in todo], best, best_norm, ga_curve)
+            log(f"test: {len(todo)} designs")
+            records = player.play([job(kinds[m], s, keep="masks") for s, m in todo], best, best_norm, ga_curve)
             for (seed, method), record in zip(todo, records):
                 record.pop("steps", None)
                 if method == "rl":
@@ -468,7 +518,6 @@ def main() -> None:
         plot_training(state, folder / "training_curves.png")
         plot_test(test, folder)
     finally:
-        players.close()
         run_info["finished"] = now()
         log("finished" if all(len(test.get(s, {})) == len(METHODS) for s in args["test_seeds"]) else "stopped")
 

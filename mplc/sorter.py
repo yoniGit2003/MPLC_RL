@@ -153,6 +153,11 @@ def make_instance(task: SorterTask, seed: int) -> SorterTask:
     return SorterTask(inputs=mixed, targets=task.targets, channels=task.channels)
 
 
+def problem(base: SorterTask, seed: int) -> SorterTask:
+    """The problem with this seed: 0 is the authors' original set of modes; other seeds mix it (make_instance)."""
+    return base if seed == 0 else make_instance(base, seed)
+
+
 # ---------------------------------------------------------------- metrics
 
 @dataclass

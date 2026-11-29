@@ -61,13 +61,14 @@ for each step, then report results.
   `ga_instance_variation_...`). The folder name contains the job ID, so `jobs.log` is enough to find it.
 - Set the job name and time limit at submission (`--job-name=<script name> --time=<limit>`); the file's default
   limit is 6 h. Ask for a realistic limit: the GPUs are shared.
-- Two GPUs in one job (srvr-3 has two 2080 Ti): submit with `--gres=gpu:2 --mem=32G --nodelist=srvr-3` and pass
-  `--workers 2` to `train_rl_controller.py`; Slurm makes the two GPUs visible as cuda:0 and cuda:1.
+- One GPU per job. Two-GPU training (`--workers 2` on srvr-3) was removed on 2026-11-29: srvr-3 was down for days
+  and the job waited for it.
 - Check a running job is on the GPU: `slurm-<jobid>.out` shows `cuda available: True` and the `device` line of `run.log` names the GPU.
 - Windows line endings break the `.sbatch` on the cluster; the submit command below strips them first.
-- Cleaned on 2026-11-26: only current files remain in `~/mplc_rl`. Exception until job 1514 has started: the
-  cluster keeps commit f744ddf's code (incl. `make_figures.py`, now `analyse_wfm_vs_ga_sorter.py`), because 1514 runs
-  whatever is there when it starts. After it starts: upload the current code and `rm make_figures.py`.
+- A job runs whatever code is in `~/mplc_rl` when it **starts**, not when it is submitted. While a job is pending,
+  do not upload code that differs from the commit it was submitted with. A running job is safe: it imports all
+  our code at start-up (checked for job 1355's commit 4a8e96c).
+- When deleting or renaming a top-level script locally, also `rm` it on the cluster (scp only adds files).
 
 ## The workflow (VPN on; run from the local project root)
 Let `H = eprojuser005@132.66.53.160`.

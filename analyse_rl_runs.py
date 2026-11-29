@@ -37,10 +37,9 @@ import torch
 
 from mplc.optics import MPLC, SystemConfig
 from mplc.run_log import complex_to_rgb, key_values, now, pct, run_folder, table
-from mplc.sorter import BASES_SIZE, DATA_PATH, load_speckle_sorter, propagate_padded, sorter_metrics
+from mplc.sorter import BASES_SIZE, DATA_PATH, load_speckle_sorter, problem, propagate_padded, sorter_metrics
 from rl.env import PERTURBATIONS
 from rl.ga_comparison import METRICS, complete_trace, margins_against, score, summary_table, verdict
-from rl.parallel import problem
 
 LABELS = {"beat_ga": "RL (beat GA)", "crosstalk": "RL (crosstalk)"}
 COLOURS = {"WFM": "tab:green", "GA": "tab:red"}
