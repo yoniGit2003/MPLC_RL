@@ -38,6 +38,17 @@ for each step, then report results.
 - `sacct -j <id> --format=JobID,State,ExitCode,Elapsed` — final state after finishing
 - `scancel <id>` — cancel
 
+## How the queue actually orders jobs (checked 2026-11-30)
+- Every job on `fullservers` has **priority 1**: there is no fair-share or age weighting, so the queue is
+  effectively **first come, first served by job id**. Submitting earlier is the only way to be earlier.
+- `squeue -p fullservers --start` gives Slurm's own estimate of when each pending job will start, and
+  `squeue -p fullservers -t RUNNING -o '%.20e %N'` shows when the running ones end. Use both before promising
+  the user a time; a running job's END_TIME is its *limit*, not its expected finish.
+- Because of this, **cancelling our own running job does not get our pending job onto that GPU** if another
+  user's job sits ahead of ours in the queue - it just hands them the GPU. Checked on 2026-11-30: cancelling
+  job 1721 would have freed srvr-1 for eprojuser006's job 1760, not for our own job 1772.
+- Shorter jobs can still be backfilled into gaps, which is why one job per size beats one long job.
+
 ## GPU and PyTorch
 - GPU nodes: srvr-2 and srvr-3 have RTX 2080 Ti (11 GB, driver 550 = CUDA 12.4 at most); srvr-1 has an RTX 5000 Ada.
   Node state changes, so never exclude a node by default: check what is available before every submission (workflow step 2).
