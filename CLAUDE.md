@@ -118,9 +118,9 @@ problems 1 and 2, then the winner on the 11 test problems. ~5 GPU hours.
 | every beta >= 8 identical | saturation found: the best constant beta is that point. The controller's range only needs to reach it |
 | tuned GA still wins after a fair retrain | that is the result: on this task tuning one constant beats a learned controller. The ablation (job 1773) says why. Tasks 2 and 3 still go ahead |
 
-**Job 1721 (running, the same cap):** if the cap bound, its result cannot settle anything either. Choice for the
-user: let it finish (3 days, 13 h already spent) or cancel it and start the uncapped retrain on srvr-1 at once.
-Do not cancel it before job 1772 has answered - cancelling job 1748 early cost us srvr-2 for a day.
+**Job 1721 (running, the same cap):** if the cap bound, its result cannot settle anything either.
+**Decided by the user, 2026-11-30: leave it running and decide once job 1772 has answered.** Cancelling job
+1748 early cost us srvr-2 for a day, and job 1772 will have answered long before 1721 ends on 2026-12-03.
 
 **Next, in order** (the user approves every cluster run first; estimates on one GPU):
 1. Done 2026-11-30: job 1355 downloaded, analysed, the cluster copy deleted; the new code uploaded to `~/mplc_rl`; job 1748 queued.
