@@ -33,8 +33,9 @@ Last updated: 2026-11-30 (the sorter plan below is the plan we follow: less cros
 
 **The methods, each at its fair best (per size):**
 - WFM: as is. Plain GA: the authors' settings.
-- Tuned GA (`tune_baselines.py`): the step-size schedule (step falls to x step_end by the end, step_end in {1, 0.7, 0.5, 0.35, 0.25}) with the lowest mean final crosstalk on development problems 1, 2; then that schedule at beta in {1, 2, 4, 8} (authors: 2; gamma 0) on the test problems, so the crosstalk/efficiency trade-off is covered and RL cannot win by simply sitting elsewhere on it.
-- Vanilla GD: learning rate in {0.01, 0.03, 0.1}, chosen the same way, then the test problems.
+- Vanilla GD (`baselines.py`): learning rate in {0.01, 0.03, 0.1, 0.3}, the lowest mean final crosstalk on development problems 1, 2, then the test problems. Run at every size we compare.
+- Tuned GA is **no longer run** (`--tuned-ga` keeps the code). Job 1748 settled it: of seven fixed step decays the best gains **0.01 dB** (2.047% against plain GA's 2.053%) and decaying further is worse, so that family cannot explain the controller's 0.73 dB. The ablation below replaces it and is a stronger test, because it hands the fixed-schedule idea the controller's own path, which rises to 2.1x before it falls.
+- **Ablation of the controller's path** (`baselines.py --schedules schedules_job1355.json`): the controller's recorded knobs replayed with only some switched on - step alone, beta alone, beta+gamma, all three (`rl/env.py RecordedSchedule`; a knob that is off stays at the authors' value). It asks which knob did the work. Replaying every knob reproduces the controller's own design bit for bit, which `rl/check_env.py`'s chain test asserts. The four variants are methods of their own in `compare_methods.py`, judged like controllers but not counted among the methods in use.
 
 **RL:**
 - `crosstalk_keep_efficiency` is the reward that matches the rule: the smaller of the crosstalk and efficiency margins over plain GA, so crosstalk is pushed with efficiency as a floor. It is the default of `train_rl_controller.py`.
@@ -64,7 +65,7 @@ Sorter, code
 - [x] Environment around GA, "do nothing" = the authors' GA exactly (`rl/check_env.py` passes)
 - [x] PPO controller and training script (one GPU), testing at another size without retraining (`--init-policy ... --rounds 0`), a second training with `--seed`
 - [x] Vanilla GD, tuned-GA schedules, robustness test, Wilcoxon and Holm
-- [x] `tune_baselines.py`: step size and GD chosen by lowest crosstalk, then GA's dial settings on the test problems (`--betas` adds one)
+- [x] `baselines.py` (was `tune_baselines.py`): vanilla GD at any size, and the ablation that replays a controller's path knob by knob; tuned GA behind `--tuned-ga`, not run
 - [x] `compare_methods.py`: the two-number verdict per pair (`crosstalk_vs_light.png`, analysis.log, `comparison.pt`), `transfer.png`, the measuring-cost check, robustness verdict, one size per comparison, `--sizes` for `gain_vs_size.png`
 - [x] Reward `crosstalk_keep_efficiency` (the rule itself), the script's default
 - [x] Every metric recorded: fidelity in every trace, the measuring cost, all four metrics per training round and per validation
@@ -98,7 +99,7 @@ Later tasks
 1. Done 2026-11-30: job 1355 downloaded, analysed, the cluster copy deleted; the new code uploaded to `~/mplc_rl`; job 1748 queued.
 2. When job 1748 finishes (~15 GPU hours once a GPU frees): download it, then `python -m experiments.compare_methods outputs/<1355> outputs/<1748>`: **question 2** — does a tuned GA's fixed step-size schedule match job 1355's learned one? This is the decisive test, because job 1355's whole gain is a step-size schedule.
 3. When job 1721 finishes: `python -m experiments.compare_methods outputs/<1355> outputs/<1721> outputs/<1748>`: both controllers against every method, then the plan's decisions (which controller goes to 70 modes, the repeat run with `--seed 1` if only one won).
-4. 70 modes: `train_rl_controller.py --init-policy outputs/<run>/policy_best.pt --n-modes 70 --planes 5 --rounds 0`, `tune_baselines.py --n-modes 70 --planes 5`, and a new training `train_rl_controller.py --n-modes 70 --planes 5`; then `compare_methods` on all three folders: question 3 and `transfer.png`.
+4. 70 modes: `train_rl_controller.py --init-policy outputs/<run>/policy_best.pt --n-modes 70 --planes 5 --rounds 0` (its vanilla GD is job 1764) and a new training `train_rl_controller.py --n-modes 70 --planes 5`; then `compare_methods` on all three folders: question 3 and `transfer.png`.
 5. Robustness at the main size (`--robustness 11`). If the optional sizes ran: `python -m experiments.compare_methods --sizes outputs/<comparison 1> ...` for `gain_vs_size.png`.
 6. Then the circuit, then the Zernike sorter.
 
@@ -109,9 +110,12 @@ Later tasks
 | 299 | Stage A: GA on 11 problems (original + 10 mixed), N=55, M=5 | srvr-2 | done, `outputs/ga_instance_variation/` |
 | 1355 | RL, reward `crosstalk`, 60 rounds x 8 episodes, commit 4a8e96c | srvr-1 | **done** 2026-11-29 23:43 (4 d 2:49), downloaded and analysed, `outputs/train_rl_controller_2026-11-25_2054_job1355/` |
 | 1721 | RL, reward `beat_ga`, one GPU, commit ca44a06 | srvr-1 | **running** since 2026-11-29 23:43; ~4 days (time limit 6 days) |
-| 1748 | The other methods at 55x5: tuned GA's step-size grid then beta 1/2/4/8, and vanilla GD, commit 0c559d7 | any free GPU | **queued** 2026-11-29 22:31, from `~/mplc_rl_next`; ~15 GPU hours (24 h limit) |
+| 1748 | Tuned GA's step-size grid, beta dials and vanilla GD at 55x5, commit 0c559d7 | srvr-2 | **cancelled** after 11:26 running, replaced by the ablation plan; its finished designs were downloaded and job 1763 reuses them. Its tuning table is the result that killed tuned GA (above) |
+| 1763 | 55x5: finishes vanilla GD and runs the four ablations of job 1355's path, commit 78f7e6d | any free GPU | **queued** 2026-11-30 11:45, resumes job 1748's folder; ~11.5 GPU hours (18 h limit) |
+| 1764-1768 | Vanilla GD at 70x5, 78x5, 55x4, 28x5, 55x3, commit 78f7e6d | any free GPU | **queued** 2026-11-30 11:45; 1.5-5.5 GPU hours each |
 - Job 1355's cluster folder was `outputs/train_rl_controller_2026-11-25_2054_job1355` (made before the reward name was in folder names); the local copy was verified file by file and the cluster copy deleted. Its results are in "What we know" above. During training, validation crosstalk fell 2.027% (round 5) to **1.762%** (round 50, the saved best policy). Resuming it with newer code works (missing settings default to the crosstalk reward) but repeats its plain-GA baseline (~25 min).
-- Two folders on the cluster: `~/mplc_rl` (the normal one, new layout since 2026-11-30) and `~/mplc_rl_next` (the same code with `data` and `.venv` symlinked), which exists only because job 1748 was submitted while 1721 was still pending and needed the old code. Delete `~/mplc_rl_next` once 1748's results are downloaded.
+- `~/mplc_rl` is the only folder on the cluster again (`~/mplc_rl_next`, the staging copy for job 1748, was removed on 2026-11-30 and its results folder moved into `~/mplc_rl/outputs/baselines_2026-11-30_0003_job1748`).
+- **The queue is busy (2026-11-30):** two other users hold srvr-2 and have 8 jobs waiting, one asking for 2 days; srvr-3 is still down and srvr-1 is ours until job 1721 ends. Our six jobs are short, so Slurm's backfill can slot them into gaps, but they may wait days. Cancelling a running job to replace it cost us srvr-2, which another user took within the hour: do not cancel a running job until its replacement is tested and ready.
 - Failed or cancelled jobs (none hold results): 1514 (beat GA on two GPUs of srvr-3; srvr-3 failed after 20 min and then stayed down for days; cancelled 2026-11-29 and replaced by 1721 on one GPU), 287 (ran on the CPU: PyTorch too new for the driver), 298 (srvr-1's GPU driver broken that day), 1348 (moved to the faster GPU), 1350 (hand-written controller, stopped by the user after 7/10 episodes; plain GA was as good or better).
 
 ## Results so far
@@ -194,7 +198,7 @@ Two packages, physics and RL kept apart; experiments in `experiments/` (run as m
   - `wfm_vs_ga_sorter.py` (Stage A grid) -> `analyse_wfm_vs_ga_sorter.py` (called at the end; `crosstalk_vs_modes.png`, `mode_gallery.png`, `crosstalk_matrix.png`, `convergence.png`; the paper's Fig. 2 values, read by eye, live only here).
   - `ga_instance_variation.py` (GA on many problems) -> `analyse_ga_instance_variation.py` (called at the end; `analysis.log`, `crosstalk_traces.png`, `stall_analysis.png`).
   - `train_rl_controller.py --reward crosstalk_keep_efficiency|crosstalk|beat_ga` (train, validate, test against GA and WFM; every metric recorded per round; resumable; `--resume <folder> --test-seeds ...` adds test problems; `--init-policy <policy_best.pt> --rounds 0` tests a trained controller at another size, `--rounds N` fine-tunes it; `--seed` for a repeat training; draws `training_curves.png` and calls compare_methods on itself at the end).
-  - `tune_baselines.py [--n-modes N --planes M]` (the opponents at one size: the step-size schedule and GD's learning rate with the lowest crosstalk on development problems, then the test problems with tuned GA at every dial setting, files `test_tuned-ga-b<beta>_seed<k>.pt`, and GD; resumable, `--resume <folder> --betas 0.5` adds a dial setting).
+  - `baselines.py [--n-modes N --planes M] [--schedules <json or run folder>] [--tuned-ga]` (the other methods at one size: vanilla GD, its learning rate chosen on development problems, then the test problems; with `--schedules`, the four ablation variants of a controller's recorded path, files `test_schedule-<knobs>_seed<k>.pt`; resumable with `--resume <folder>`, which reuses every finished design).
   - `compare_methods.py <folders of one size...> [--problem k] [--robustness N] [--out dir]`: WFM, vanilla GD, plain GA, tuned GA's dial settings and every RL run on the common test problems; refuses folders of different sizes. `analysis.log` ([summary], [problems], [verdict] = each RL run against each other method on crosstalk and efficiency with the measuring-cost check, [all four margins over plain GA], [behaviour], [robustness] and its verdict redone), `comparison.pt` and the figures listed in the sorter plan. `compare_methods.py --sizes <comparison folders...>`: `gain_vs_size.png` and its analysis.log. Reads runs from older code too (1355, 1721).
 - `cluster/`: `job.sbatch experiments/<script>.py [arguments]` (the one job file; runs the script as a module), `gpu_check.sh <node>` (2-minute GPU check). See `CLUSTER.md`.
 
