@@ -58,6 +58,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
+from mplc.algorithms import GAConfig
 from mplc.optics import MPLC, SystemConfig
 from mplc.run_log import complex_to_rgb, key_values, now, pct, run_folder, table
 from mplc.sorter import BASES_SIZE, DATA_PATH, evaluate_padded, load_speckle_sorter, problem, propagate_padded, sorter_metrics
@@ -450,14 +451,22 @@ def write_log(path: Path, methods: list[Method], seeds: list[int], problem_seed:
 
     for m in [m for m in shown(methods) if m.steers_ga]:
         d = [m.designs[s] for s in seeds]
-        decisions = [x for r in d for x in zip(r["settings"]["beta"], r["settings"]["gamma"], r["settings"]["focus"])]
         behaviour = {f"{p} per design": f"{np.mean([r['interventions'].get(p, 0) for r in d]):.2f}" for p in INTERVENTIONS}
-        behaviour.update({
-            "final step size (x authors')": f"{np.mean([r['settings']['step_scale'][-1] for r in d]):.3f}",
-            "mean beta (authors' 2)": f"{np.mean([b for b, _, _ in decisions]):.3f}",
-            "mean gamma (authors' 0)": f"{np.mean([g for _, g, _ in decisions]):+.3f}",
-            "share of decisions with focus": f"{np.mean([f >= 0 for _, _, f in decisions]):.3f}",
-        })
+        # A knob's whole path, not its mean: a knob that falls and rises again averages back to its starting
+        # value, so the mean alone hides every schedule the controller may have learned.
+        for key, label, authors in [("step_scale", "step size (x authors')", 1.0), ("beta", "beta", GAConfig.beta),
+                                    ("gamma", "gamma", GAConfig.gamma)]:
+            paths = [np.array(r["settings"][key], dtype=float) for r in d]
+            budget = [np.array(r["settings"]["budget_used"], dtype=float) for r in d]
+            lowest = float(np.mean([p.min() for p in paths]))
+            highest = float(np.mean([p.max() for p in paths]))
+            at_lowest = float(np.mean([b[p.argmin()] for p, b in zip(paths, budget)]))
+            at_highest = float(np.mean([b[p.argmax()] for p, b in zip(paths, budget)]))
+            behaviour[f"{label}, authors' {authors:g}: start / lowest / highest / end"] = (
+                f"{np.mean([p[0] for p in paths]):+.3f} / {lowest:+.3f} (at {at_lowest:.0%} of the budget) / "
+                f"{highest:+.3f} (at {at_highest:.0%}) / {np.mean([p[-1] for p in paths]):+.3f}")
+        focus = [f for r in d for f in r["settings"]["focus"]]
+        behaviour["share of decisions with focus"] = f"{np.mean([f >= 0 for f in focus]):.3f}"
         lines += [f"[behaviour]  {m.label}, its test designs"] + key_values(behaviour) + [""]
 
     if robustness:

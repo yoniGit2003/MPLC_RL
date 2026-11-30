@@ -1,6 +1,6 @@
 METHOD COMPARISON
 
-written        2026-11-29 23:52:04
+written        2026-11-30 11:06:19
 modes          55
 masks          5
 test_problems  0 200 201 202 203 204 205 206 207 208 209
@@ -85,13 +85,13 @@ at least as good as GA on all four metrics: 0/11 problems
 ... and better on at least one of them: 0/11
 
 [behaviour]  RL+GA (crosstalk only), its test designs
-kick per design                0.00
-wfm_sweep per design           0.00
-revert_to_best per design      0.00
-final step size (x authors')   0.208
-mean beta (authors' 2)         2.005
-mean gamma (authors' 0)        -0.007
-share of decisions with focus  0.000
+kick per design                                                     0.00
+wfm_sweep per design                                                0.00
+revert_to_best per design                                           0.00
+step size (x authors'), authors' 1: start / lowest / highest / end  +1.082 / +0.208 (at 98% of the budget) / +2.104 (at 20%) / +0.208
+beta, authors' 2: start / lowest / highest / end                    +2.393 / +1.170 (at 19% of the budget) / +3.302 (at 98%) / +3.302
+gamma, authors' 0: start / lowest / highest / end                   +0.075 / -0.090 (at 33% of the budget) / +0.143 (at 3%) / +0.113
+share of decisions with focus                                       0.000
 
 [problem 0]  recomputed from the saved masks (padded); should match [problems]
 method                  crosstalk_pct  efficiency_pct  worst_crosstalk_pct  fidelity_pct
