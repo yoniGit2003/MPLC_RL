@@ -95,6 +95,33 @@ Later tasks
 - **What this means for job 1748:** tuned GA has a step-size schedule but a **constant beta**, so it structurally cannot copy the beta ramp. Its step-size grid was widened to step_end 0.15 and 0.1 to bracket 0.21x; whether the tuned-GA family should also get a beta ramp, to stay a fair competitor, is open.
 - Not known: (1) whether a tuned GA matches that gain with a fixed schedule (job 1748); (2) whether job 1721, whose reward also chases the worst mode and speed, does better or worse on crosstalk; (3) whether the gain carries to 70 modes without retraining; (4) how much efficiency can improve at all (GA ~12.9%, WFM ~14.4%; with few masks there may be a physical limit).
 
+## The beta question and what follows from it (2026-11-30)
+Job 1748's leftovers showed that **plain GA at beta 8 reaches 1.539% crosstalk against the controller's 1.730%**
+(6 test problems, every one of them), for about 2% less light. Two things were wrong with us:
+- **We capped the controller's beta at 5** (`BETA_RANGE` in `rl/env.py`), a bound guessed when the environment
+  was built and never tested. The controller ended every design pressed against it at 3.3, which we read as
+  "it learned a beta ramp" instead of "it wants to go further than we allow".
+- **Those beta values were run straight on the test problems**, so picking the best of them would be choosing a
+  setting on the test set. The designs are kept in `outputs/baselines/55modes_5masks/superseded/`.
+
+**GA's update uses sign(gradient), so beta saturates:** once the crosstalk term dominates the sign, raising beta
+further changes nothing at all. In the tiny check, beta 8, 16 and 32 gave bit-identical designs. So "the best
+constant beta" is a real, finite thing, and the controller only needs a range that reaches it.
+
+**Job 1772 (`baselines.py --tune-beta`) answers it:** GA at beta in {1, 2, 4, 8, 16, 32} on development
+problems 1 and 2, then the winner on the 11 test problems. ~5 GPU hours.
+
+| Job 1772 says | What we do |
+|---|---|
+| best beta <= 5 | the cap never bound; the controller had a fair chance. Compare it with tuned GA over the 11 problems and carry on to 70 modes |
+| best beta is 8 or 16 | the controller was handicapped. Retrain with `BETA_RANGE` raised just past where beta saturates, and decide what to do with job 1721 (below) |
+| every beta >= 8 identical | saturation found: the best constant beta is that point. The controller's range only needs to reach it |
+| tuned GA still wins after a fair retrain | that is the result: on this task tuning one constant beats a learned controller. The ablation (job 1773) says why. Tasks 2 and 3 still go ahead |
+
+**Job 1721 (running, the same cap):** if the cap bound, its result cannot settle anything either. Choice for the
+user: let it finish (3 days, 13 h already spent) or cancel it and start the uncapped retrain on srvr-1 at once.
+Do not cancel it before job 1772 has answered - cancelling job 1748 early cost us srvr-2 for a day.
+
 **Next, in order** (the user approves every cluster run first; estimates on one GPU):
 1. Done 2026-11-30: job 1355 downloaded, analysed, the cluster copy deleted; the new code uploaded to `~/mplc_rl`; job 1748 queued.
 2. When job 1748 finishes (~15 GPU hours once a GPU frees): download it, then `python -m experiments.compare_methods outputs/<1355> outputs/<1748>`: **question 2** — does a tuned GA's fixed step-size schedule match job 1355's learned one? This is the decisive test, because job 1355's whole gain is a step-size schedule.

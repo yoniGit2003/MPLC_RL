@@ -5,10 +5,12 @@
   ablation     a trained controller's own recorded knob path, replayed with only some knobs switched
                on (rl/env.py RecordedSchedule). This asks which part of what the controller learned did
                the work: the step-size shape, the beta ramp, or the two together.
-Tuned GA (the authors' GA under a fixed step-size schedule) is not here: job 1748 settled it, with the
-best of seven decays gaining 0.01 dB where the controller gains 0.73 dB, and decaying further being
-worse. The ablation replaces it and asks more, because it replays the controller's real path, which
-rises to 2.1x before it falls -- a shape no decay can express.
+  tuned GA     (--tune-beta) the authors' GA with beta chosen on the development problems. Beta is how
+               hard the objective punishes light in the wrong channel; the authors use 2. This is the
+               simplest tuning anyone would do, and job 1748 suggested it matters a lot: at beta 8 the
+               crosstalk was below what the controller reached, whose own beta is capped at 5.
+               (A fixed step-size *schedule* is not tuned any more: the best of seven decays gained
+               0.01 dB where the controller gains 0.73 dB, so that family is settled.)
 
 Phases. Everything is skipped if its file is already in the folder, so running this again continues it:
   1. tuning     vanilla GD at each learning rate in LEARNING_RATES, on development problems only
@@ -51,10 +53,11 @@ from mplc.gradient_descent import GDConfig
 from mplc.run_log import git_commit, key_values, now, pct, run_folder, table
 from mplc.sorter import DATA_PATH
 from rl.designs import DesignPlayer, design_job
-from rl.env import RecordedSchedule
+from rl.env import GASchedule, RecordedSchedule
 
 RUN_NAME = "baselines"
 LEARNING_RATES = [0.01, 0.03, 0.1, 0.3]   # Adam, radians per step; 0.1 was the best of the first three
+BETAS = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0]  # --tune-beta; the authors use 2, and the controller is capped at 5
 # Which knobs each ablation variant replays. "all" is the controller's whole path, so it shows how much
 # of the controller is the schedule alone; the others say which knob carried it.
 ABLATIONS = {"schedule-step": ("step",), "schedule-beta": ("beta",),
@@ -66,7 +69,7 @@ TEST_COLUMNS = ["seed", "method", "config", "crosstalk_pct", "crosstalk_db", "ef
                 "worst_crosstalk_pct", "propagations"]
 DEFINITIONS = [
     "tuning rows: means over the development problems; the lowest crosstalk wins, per kind",
-    "gd_lr<rate>: vanilla GD; ga_s<step_end>_b<beta>_g<gamma>: tuned GA, from job 1748 (not run any more)",
+    "gd_lr<rate>: vanilla GD; ga_b<beta>: GA at that beta, the authors' settings otherwise",
     "schedule-<knobs>: the controller's recorded path for that problem, replaying only those knobs; "
     "a knob that is off stays at the authors' value all design long",
     "all crosstalk/efficiency numbers padded, in %; crosstalk_db = 10 log10 of the fraction",
@@ -79,6 +82,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--out-root", type=Path, default=Path("outputs"))
     p.add_argument("--schedules", type=Path, default=None,
                    help="a controller's recorded paths (schedules_job1355.json): runs the ablation variants")
+    p.add_argument("--tune-beta", action="store_true",
+                   help=f"also choose GA's beta over {BETAS} on the development problems, then test it")
     p.add_argument("--n-modes", type=int, default=55)
     p.add_argument("--planes", type=int, default=5)
     p.add_argument("--n-px", type=int, default=700)
@@ -89,6 +94,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--single", action="store_true", help="complex64 instead of complex128 (halves memory)")
     p.add_argument("--device", choices=["cuda", "cpu"], default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
+
+
+def ga_key(s: GASchedule) -> str:
+    return f"ga_b{s.beta:g}"
 
 
 def gd_key(c: GDConfig) -> str:
@@ -215,19 +224,29 @@ def main() -> None:
             log("tuning: vanilla GD")
             tuning.run(gd_key(GDConfig(learning_rate=rate)), "gd", GDConfig(learning_rate=rate))
         chosen = {"gd": tuning.best("gd")}
+        if args["tune_beta"]:
+            for beta in BETAS:
+                log(f"tuning: GA at beta {beta:g}")
+                tuning.run(ga_key(GASchedule(beta=beta)), "ga", GASchedule(beta=beta))
+            chosen["ga"] = tuning.best("ga")
         plot_tuning(tuning, chosen, folder / "tuning.png")
 
         # 2. the test problems: the chosen GD, every ablation variant, and (optionally) tuned GA's dials
         jobs = {"gd": ("gd", tuning.results[chosen["gd"]]["config"])}
+        if args["tune_beta"]:
+            best = tuning.results[chosen["ga"]]["config"]
+            jobs[f"tuned-ga-b{best.beta:g}"] = ("schedule", best)
         for seed in args["test_seeds"]:
             test[seed] = {}
             for method, (kind, config) in jobs.items():
                 path = folder / f"test_{method}_seed{seed}.pt"
-                key = gd_key(config)
+                key = gd_key(config) if kind == "gd" else ga_key(config)
                 record = torch.load(path, weights_only=True) if path.exists() else None
                 if record is None or record.get("config_key") != key:
                     log(f"test: {method} on problem {seed}")
-                    record = {**player.play([design_job(kind, seed, keep="masks", gd=config)])[0], "config_key": key}
+                    job = design_job(kind, seed, keep="masks", gd=config if kind == "gd" else None,
+                                     schedule=config if kind == "schedule" else None)
+                    record = {**player.play([job])[0], "config_key": key}
                     record.pop("steps", None)
                     torch.save(record, path)
                 test[seed][method] = record
