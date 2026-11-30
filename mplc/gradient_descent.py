@@ -24,7 +24,7 @@ from .sorter import SorterTask
 
 @dataclass
 class GDConfig:
-    learning_rate: float = 0.03      # Adam step, radians; chosen on development problems (experiments/tune_baselines.py)
+    learning_rate: float = 0.03      # Adam step, radians; chosen on development problems (experiments/baselines.py)
     alpha: float = 1.0
     beta: float = 2.0
     gamma: float = 0.0

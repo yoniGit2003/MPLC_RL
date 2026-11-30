@@ -6,6 +6,8 @@ design budget, plain GA's cost for `iterations` iterations:
   gd        vanilla gradient descent with Adam (mplc/gradient_descent.py)
   plain     the authors' GA through the environment: Action() at every decision
   schedule  GA with a fixed rule for its knobs (GASchedule): the tuned-GA baseline
+  replay    GA replaying a controller's recorded knob path (RecordedSchedule), with only some knobs
+            switched on: the ablation that asks which knob did the work
   policy    GA steered by the RL controller; sampled actions while training, deterministic otherwise
 
 `play_episode` plays one GA design through the environment and records it; `DesignPlayer` builds the
@@ -30,15 +32,15 @@ from mplc.gradient_descent import GDConfig, GDStepper, gd_propagations_per_itera
 from mplc.optics import MPLC, SystemConfig
 from mplc.sorter import SorterMetrics, SorterTask, evaluate_padded, load_speckle_sorter, problem
 
-from .env import PERTURBATIONS, Action, EnvConfig, GASchedule, MPLCEnv
+from .env import PERTURBATIONS, Action, EnvConfig, GASchedule, MPLCEnv, RecordedSchedule
 from .ga_comparison import GACurve
 from .ppo import ActorCritic, ObservationNorm, to_env_action
 
-KINDS = ("wfm", "gd", "plain", "schedule", "policy")
+KINDS = ("wfm", "gd", "plain", "schedule", "replay", "policy")
 
 
 def design_job(kind: str, seed: int, deterministic: bool = True, keep: str = "trace",
-               schedule: GASchedule | None = None, gd: GDConfig | None = None) -> dict:
+               schedule: GASchedule | RecordedSchedule | None = None, gd: GDConfig | None = None) -> dict:
     if kind not in KINDS:
         raise ValueError(f"unknown kind {kind!r}; expected one of {KINDS}")
     job = {"kind": kind, "seed": seed, "deterministic": deterministic, "keep": keep}
@@ -56,7 +58,8 @@ def final_metrics(m: SorterMetrics) -> dict:
 
 
 def play_episode(env: MPLCEnv, task: SorterTask, model: ActorCritic | None = None, norm: ObservationNorm | None = None,
-                 deterministic: bool = False, keep_decisions: bool = False, schedule: GASchedule | None = None) -> dict:
+                 deterministic: bool = False, keep_decisions: bool = False,
+                 schedule: GASchedule | RecordedSchedule | None = None) -> dict:
     """One design of `task`: by `model` if given, else by `schedule` if given, else plain GA.
 
     keep_decisions=True keeps what PPO needs for every decision (observation raw and scaled, action,
@@ -145,10 +148,20 @@ class DesignPlayer:
         record = play_episode(self.env, task,
                               model=model if job["kind"] == "policy" else None, norm=norm,
                               deterministic=job["deterministic"], keep_decisions=job["keep"] == "decisions",
-                              schedule=GASchedule(**job["schedule"]) if job["kind"] == "schedule" else None)
+                              schedule=self._schedule(job))
         if job["keep"] != "masks":
             record.pop("masks")
         return record
+
+    @staticmethod
+    def _schedule(job: dict) -> GASchedule | RecordedSchedule | None:
+        """The fixed rule this job plays GA with, if any."""
+        if job["kind"] == "schedule":
+            return GASchedule(**job["schedule"])
+        if job["kind"] == "replay":
+            fields = {k: tuple(v) for k, v in job["schedule"].items()}
+            return RecordedSchedule(**fields)
+        return None
 
     def _gd(self, task: SorterTask, cfg: GDConfig) -> dict:
         """Vanilla GD on the same budget as GA, measured (padded) at the same design costs as GA's pauses."""

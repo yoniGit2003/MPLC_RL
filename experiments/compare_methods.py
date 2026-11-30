@@ -1,7 +1,7 @@
 """Compare the design methods at one size, on the same test problems: WFM, vanilla GD, plain GA, tuned GA at
 its dial settings, and GA steered by RL. With --sizes, gather such comparisons across sizes.
 
-    python -m experiments.compare_methods outputs/<rl run> [outputs/<rl run 2> ...] [outputs/<tune_baselines run>]
+    python -m experiments.compare_methods outputs/<rl run> [outputs/<rl run 2> ...] [outputs/<baselines run>]
     python -m experiments.compare_methods ... --problem 203        # problem pictures for test problem 203 (default 0)
     python -m experiments.compare_methods ... --robustness 11      # hardware-error test on 11 problems (CPU, minutes each)
     python -m experiments.compare_methods --sizes outputs/<comparison 1> outputs/<comparison 2> ...   # across sizes
@@ -9,7 +9,7 @@ its dial settings, and GA steered by RL. With --sizes, gather such comparisons a
 Where the designs come from (each folder holds test_<method>_seed<k>.pt; all folders must be of one size):
   train_rl_controller.py runs   wfm, ga, rl (each run's controller is one method, named after its reward;
                                 "no retraining" when it is a network trained at another size: --init-policy --rounds 0)
-  tune_baselines.py runs        tuned-ga-b<beta> (one per dial setting), gd
+  baselines.py runs             gd, schedule-<knobs> (the ablation variants), tuned-ga-b<beta> (older runs)
 Plain GA and WFM are taken from the first folder that has them. Only test problems that every method has
 are compared (paired design).
 
@@ -30,7 +30,8 @@ Writes outputs/method_comparison_<date_time>/ (or --out):
                              method, the measuring-cost check, all four margins over plain GA, behaviour, robustness
   comparison.pt              the size and each RL run's margins, for --sizes
   crosstalk_vs_light.png     THE answer: crosstalk and efficiency of every method on every test problem
-  transfer.png               (2+ RL runs) how much of each run's gain over plain GA the others keep
+  gain_vs_plain_ga.png       every controller and ablation against plain GA, in dB: which knob did the work,
+                             and (with a controller from another size) how much transfers
   answer_margins.png         all four margins over plain GA, per problem (the extras, not the verdict)
   final_metrics.png          final crosstalk, efficiency, worst mode, and the cost to reach plain GA's final crosstalk
   trends_during_design.png   crosstalk and efficiency against design cost (median and IQR), and the lead over plain GA
@@ -71,6 +72,12 @@ BASELINES = {   # key in the file names -> label, colour; in the order they are 
     "ga": ("GA", "tab:red"),
 }
 TUNED = "tuned-ga"                 # file keys tuned-ga-b<beta>, one per dial setting
+ABLATIONS = {      # experiments/baselines.py: the controller's own path with only some knobs replayed
+    "schedule-step": ("GA + RL's step path", "tab:pink"),
+    "schedule-beta": ("GA + RL's beta path", "tab:olive"),
+    "schedule-beta-gamma": ("GA + RL's beta and gamma paths", "tab:gray"),
+    "schedule-all": ("GA + RL's whole path", "tab:brown"),
+}
 AUTHORS_BETA = 2.0
 RL_LABELS = {"crosstalk_keep_efficiency": "crosstalk, efficiency kept", "crosstalk": "crosstalk only",
              "beat_ga": "beat GA on all four"}   # what the controller was trained for
@@ -103,11 +110,12 @@ class Method:
 
     @property
     def steers_ga(self) -> bool:
-        return self.key in (TUNED, "rl")
+        """It designs with GA under a rule or a controller, so its knob settings were recorded."""
+        return self.key in (TUNED, "rl") or self.key in ABLATIONS
 
 
 def folder_setup(folder: Path) -> tuple[dict, dict | None]:
-    """A run folder's settings, and a training run's state (None for tune_baselines runs)."""
+    """A run folder's settings, and a training run's state (None for baselines runs)."""
     if (folder / "checkpoint.pt").exists():
         state = torch.load(folder / "checkpoint.pt", weights_only=True)["state"]
         return {"reward": "crosstalk", **state["args"]}, state   # runs before --reward existed trained on crosstalk
@@ -117,6 +125,7 @@ def folder_setup(folder: Path) -> tuple[dict, dict | None]:
 def load_methods(folders: list[Path]) -> list[Method]:
     baselines: dict[str, Method] = {}
     tuned: dict[float, Method] = {}
+    ablations: list[Method] = []
     controllers: list[Method] = []
     sizes = set()
     for folder in folders:
@@ -129,6 +138,9 @@ def load_methods(folders: list[Path]) -> list[Method]:
         for key, (label, colour) in BASELINES.items():
             if key in designs and key not in baselines:
                 baselines[key] = Method(key, label, colour, folder, designs[key], setup)
+        for key, (label, colour) in ABLATIONS.items():
+            if key in designs:
+                ablations.append(Method(key, label, colour, folder, designs[key], setup))
         for key in designs:
             if key.startswith(TUNED):
                 beta = float(key.removeprefix(f"{TUNED}-b")) if key != TUNED else AUTHORS_BETA   # runs before the dial settings
@@ -150,7 +162,7 @@ def load_methods(folders: list[Path]) -> list[Method]:
     dial = [tuned[b] for b in sorted(tuned)]
     for m, c in zip(dial, plt.cm.Oranges(np.linspace(0.45, 0.95, len(dial)))):
         m.colour = tuple(float(x) for x in c)
-    return [baselines[k] for k in BASELINES if k in baselines] + dial + controllers
+    return [baselines[k] for k in BASELINES if k in baselines] + dial + ablations + controllers
 
 
 def common_problems(methods: list[Method]) -> list[int]:
@@ -161,12 +173,14 @@ def method(methods: list[Method], key: str) -> Method | None:
     return next((m for m in methods if m.key == key), None)
 
 
-def rl_runs(methods: list[Method]) -> list[Method]:
-    return [m for m in methods if m.key == "rl"]
+def judged_methods(methods: list[Method]) -> list[Method]:
+    """What we are asking about: the controllers, and the ablations of a controller's own path."""
+    return [m for m in methods if m.key == "rl" or m.key in ABLATIONS]
 
 
-def opponents(methods: list[Method]) -> list[Method]:
-    return [m for m in methods if m.key != "rl"]
+def methods_in_use(methods: list[Method]) -> list[Method]:
+    """The methods someone would actually use today; only these decide "better than all"."""
+    return [m for m in methods if m.key != "rl" and m.key not in ABLATIONS]
 
 
 def shown(methods: list[Method]) -> list[Method]:
@@ -290,7 +304,7 @@ def judge(result: dict) -> dict:
 
 def verdicts(methods: list[Method], seeds: list[int]) -> list[dict]:
     """Every RL run against every other method, with the crosstalk p-values Holm-corrected over them all."""
-    results = [comparison(m, o, seeds) for m in rl_runs(methods) for o in methods if o is not m]
+    results = [comparison(m, o, seeds) for m in judged_methods(methods) for o in methods if o is not m]
     for r, adjusted in zip(results, holm([r["crosstalk"]["p"] for r in results])):
         r["crosstalk"]["holm_p"] = adjusted
         judge(r)
@@ -336,10 +350,10 @@ def measuring_cost(m: Method, ga: Method, seeds: list[int]) -> tuple[float, floa
 def answer_lines(methods: list[Method], reference: Method, seeds: list[int]) -> list[str]:
     """Every RL run against `reference` on every metric: margin statistics with Holm correction, and the verdict."""
     stats = {m.label: margin_statistics([margins_against(m.designs[s], reference.designs[s]) for s in seeds])
-             for m in rl_runs(methods)}
+             for m in judged_methods(methods)}
     adjusted = iter(holm([s["p"] for rows in stats.values() for s in rows]))
     lines = []
-    for m in rl_runs(methods):
+    for m in judged_methods(methods):
         rows = [[s["metric"], f"{s['median']:+.4f}", f"{s['min']:+.4f}", f"{s['max']:+.4f}", f"{s['at_least']}/{s['n']}",
                  f"{s['p']:.3g}", f"{next(adjusted):.3g}"] for s in stats[m.label]]
         lines += [f"{m.label} against {reference.label}"]
@@ -351,7 +365,7 @@ def answer_lines(methods: list[Method], reference: Method, seeds: list[int]) -> 
 
 def verdict_lines(methods: list[Method], seeds: list[int], results: list[dict]) -> list[str]:
     ga = method(methods, "ga")
-    rl_labels = {m.label for m in rl_runs(methods)}
+    rl_labels = {m.label for m in judged_methods(methods)}
     rows = []
     for r in results:
         c, e = r["crosstalk"], r["efficiency"]
@@ -363,7 +377,7 @@ def verdict_lines(methods: list[Method], seeds: list[int], results: list[dict]) 
     lines = table(["method", "against", "less_crosstalk_db median [IQR]", "less_crosstalk_pct", "problems_less",
                    "crosstalk_wilcoxon_p", "crosstalk_holm_p", "more_efficiency_pct", "problems_more",
                    "efficiency_wilcoxon_p", "verdict"], rows) + [""]
-    for m in rl_runs(methods):
+    for m in judged_methods(methods):
         mine = against_others(results, m.label, rl_labels)
         lost = [r["against"] for r in mine if not r["better"]]
         lines += [f"{m.label}: better than ALL the methods in use" if beats_everything(results, m.label, rl_labels)
@@ -445,7 +459,7 @@ def write_log(path: Path, methods: list[Method], seeds: list[int], problem_seed:
     lines += table(["seed", "method", "crosstalk_pct", "crosstalk_db", "efficiency_pct", "worst_crosstalk_pct",
                     "fidelity_pct", "propagations", *[f"margin_{k}" for k in METRICS], "score"], rows) + [""]
 
-    if rl_runs(methods):
+    if judged_methods(methods):
         lines += ["[verdict]  less crosstalk decides; efficiency is reported beside it"] + verdict_lines(methods, seeds, results)
         lines += ["[all four margins over plain GA]  measured, not the verdict"] + answer_lines(methods, ga, seeds)
 
@@ -498,13 +512,13 @@ def write_log(path: Path, methods: list[Method], seeds: list[int], problem_seed:
 
 def plot_answer_summary(methods: list[Method], seeds: list[int], results: list[dict], path: Path) -> None:
     """The answer: the two numbers that decide it, and the whole picture problem by problem."""
-    runs = rl_runs(methods)
+    runs = judged_methods(methods)
     cols = 4
     rows = math.ceil((len(seeds) + 2) / cols)
     fig, axes = plt.subplots(rows, cols, figsize=(4.6 * cols, 4.1 * rows), squeeze=False)
 
     # Panel 1: less crosstalk than each other method. Panel 2: the efficiency change against plain GA.
-    others = opponents(methods)
+    others = methods_in_use(methods)
     a = axes[0, 0]
     for j, m in enumerate(runs):
         for k, o in enumerate(others):
@@ -557,10 +571,11 @@ def plot_answer_summary(methods: list[Method], seeds: list[int], results: list[d
     plt.close(fig)
 
 
-def plot_transfer(methods: list[Method], results: list[dict], path: Path) -> None:
-    """Several controllers at one size side by side: how much less crosstalk than plain GA each one reaches,
-    and what share of the best one's gain the others keep (e.g. a controller trained at another size)."""
-    runs = rl_runs(methods)
+def plot_gains(methods: list[Method], results: list[dict], path: Path) -> None:
+    """Every controller and ablation side by side: how much less crosstalk than plain GA each one reaches,
+    and what share of the best one's gain it keeps. At one size this says which knob of a controller's
+    path did the work; with a controller from another size among them, it is the transfer question."""
+    runs = judged_methods(methods)
     if len(runs) < 2:
         return
     ga = method(methods, "ga")
@@ -588,7 +603,7 @@ def plot_transfer(methods: list[Method], results: list[dict], path: Path) -> Non
 
 
 def plot_answer(methods: list[Method], reference: Method, seeds: list[int], path: Path) -> None:
-    judged = rl_runs(methods)
+    judged = judged_methods(methods)
     if not judged:
         return
     x = np.arange(len(seeds))
@@ -685,7 +700,7 @@ def plot_trends(methods: list[Method], seeds: list[int], path: Path) -> None:
 
 
 def plot_training(methods: list[Method], path: Path) -> None:
-    runs = [m for m in rl_runs(methods) if m.run["state"]["history"]]
+    runs = [m for m in methods if m.key == "rl" and m.run.get("state", {}).get("history")]
     if not runs:
         return
     fig, ax = plt.subplots(1, 3, figsize=(17, 4.5))
@@ -790,7 +805,7 @@ def robustness_rows(robustness: dict, methods: list[Method]) -> list[list[str]]:
     """The verdict redone per condition: each RL run against each other method, both with the same error."""
     rows = []
     for cond in CONDITIONS:
-        for m in rl_runs(methods):
+        for m in judged_methods(methods):
             mine = robustness["results"][m.label][cond]
             for o in methods:
                 if o is m:
@@ -820,7 +835,7 @@ def plot_robustness(robustness: dict, methods: list[Method], path: Path) -> None
         a.set_xticklabels(labels, rotation=30, ha="right", fontsize=8)
         a.grid(alpha=0.3, axis="y")
         a.legend(fontsize=8)
-    runs = rl_runs(methods)
+    runs = judged_methods(methods)
     ga = method(methods, "ga")
     for j, cond in enumerate(CONDITIONS):
         for k, m in enumerate(runs):
@@ -1050,9 +1065,9 @@ def analyse(folders: list[Path], out: Path | None = None, problem_seed: int = 0,
     recomputed = robustness = None
     results = verdicts(methods, seeds) if seeds else []
     if seeds:
-        if rl_runs(methods):
+        if judged_methods(methods):
             plot_answer_summary(methods, seeds, results, out / "crosstalk_vs_light.png")
-            plot_transfer(methods, results, out / "transfer.png")
+            plot_gains(methods, results, out / "gain_vs_plain_ga.png")
             plot_answer(methods, method(methods, "ga"), seeds, out / "answer_margins.png")
         plot_final_metrics(methods, seeds, out / "final_metrics.png")
         plot_trends(shown(methods), seeds, out / "trends_during_design.png")
@@ -1067,15 +1082,15 @@ def analyse(folders: list[Path], out: Path | None = None, problem_seed: int = 0,
             plot_outputs(task, gallery, pictures, problem_seed, out / "outputs_compared.png")
             plot_matrices(pictures, problem_seed, out / "crosstalk_matrices.png")
             recomputed = {label: r["metrics"] for label, r in pictures.items()}
-    runs = rl_runs(methods)
+    runs = [m for m in methods if m.key == "rl"]
     if runs and not (len(runs) == 1 and out == runs[0].folder):   # a run's own folder has training_curves.png
         plot_training(methods, out / "training_progress.png")
     write_log(out / "analysis.log", methods, seeds, problem_seed, results, recomputed, robustness)
     n_modes, planes = size_of(methods)
     ga = method(methods, "ga")
-    rl_labels = {m.label for m in rl_runs(methods)}
+    rl_labels = {m.label for m in judged_methods(methods)}
     runs = []
-    for m in rl_runs(methods):
+    for m in judged_methods(methods):
         hardest = best_opponent(results, m.label, rl_labels)
         against_ga = next(r for r in results if r["method"] == m.label and r["against"] == ga.label)
         runs.append({"label": m.label, "against": hardest["against"], "n": hardest["n"],
@@ -1090,7 +1105,7 @@ def analyse(folders: list[Path], out: Path | None = None, problem_seed: int = 0,
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("folders", type=Path, nargs="+",
-                   help="train_rl_controller and tune_baselines run folders of one size (with --sizes: comparison folders)")
+                   help="train_rl_controller and baselines run folders of one size (with --sizes: comparison folders)")
     p.add_argument("--sizes", action="store_true", help="the folders are comparisons at different sizes: draw gain_vs_size.png")
     p.add_argument("--problem", type=int, default=0, help="test problem for the problem pictures (0 = the authors' original)")
     p.add_argument("--robustness", type=int, default=0, metavar="N",

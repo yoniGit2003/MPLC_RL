@@ -1,0 +1,135 @@
+TUNED BASELINES LOG
+
+[run]
+started       2026-11-30 00:03:59
+finished      
+phase         test: tuned-ga-b2 on problem 205
+git_commit    0c559d7
+slurm_job_id  1748
+host          srvr-2.taueng.local
+device        NVIDIA GeForce RTX 2080 Ti
+torch         2.6.0+cu124
+N             55
+M             5
+
+[definitions]
+tuning rows: means over the development problems; the lowest crosstalk is chosen, for GA and for GD
+ga_s<step_end>_b<beta>_g<gamma>: GA, step size falling to x step_end at the end of the budget; gd_lr<rate>: vanilla GD
+test methods: tuned-ga-b<beta> = the chosen schedule at that dial setting (one dot of the opponents' line); gd = the chosen GD
+all crosstalk/efficiency numbers padded, in %
+
+[settings]
+data        data/Total_speckle_sorter_bases.mat
+out_root    outputs
+betas       1.0 2.0 4.0 8.0
+n_modes     55
+planes      5
+n_px        700
+iterations  1500
+chunk       25
+dev_seeds   1 2
+test_seeds  0 200 201 202 203 204 205 206 207 208 209
+single      True
+device      cuda
+
+[tuning]  on development problems 1 2, chosen by the lowest crosstalk
+config          kind  crosstalk_pct  efficiency_pct  worst_crosstalk_pct  chosen
+ga_s1_b2_g0       ga          2.053          12.905                2.392
+ga_s0.7_b2_g0     ga          2.055          12.863                2.469
+ga_s0.5_b2_g0     ga          2.047          12.837                2.598      <-
+ga_s0.35_b2_g0    ga          2.057          12.829                2.461
+ga_s0.25_b2_g0    ga          2.078          12.849                2.405
+ga_s0.15_b2_g0    ga          2.087          12.684                2.506
+ga_s0.1_b2_g0     ga          2.105          12.662                2.519
+gd_lr0.01         gd          3.445          12.222               27.036
+gd_lr0.03         gd          3.112          12.630               30.428
+gd_lr0.1          gd          3.056          12.602               20.188      <-
+
+[test]  compare with plain GA, WFM and RL: python -m experiments.compare_methods <rl runs> <this folder>
+seed       method         config  crosstalk_pct  efficiency_pct  worst_crosstalk_pct  propagations
+0     tuned-ga-b1  ga_s0.5_b1_g0          2.822          13.207                3.346         45005
+0     tuned-ga-b2  ga_s0.5_b2_g0          2.042          12.876                2.438         45005
+0     tuned-ga-b4  ga_s0.5_b4_g0          1.634          12.547                1.989         45005
+0     tuned-ga-b8  ga_s0.5_b8_g0          1.547          12.395                1.896         45005
+0              gd       gd_lr0.1          4.026          12.581               75.461         45001
+200   tuned-ga-b1  ga_s0.5_b1_g0          2.814          13.179                3.217         45005
+200   tuned-ga-b2  ga_s0.5_b2_g0          2.063          12.869                2.384         45005
+200   tuned-ga-b4  ga_s0.5_b4_g0          1.631          12.547                2.044         45005
+200   tuned-ga-b8  ga_s0.5_b8_g0          1.542          12.407                1.868         45005
+200            gd       gd_lr0.1          2.954          12.447                9.048         45001
+201   tuned-ga-b1  ga_s0.5_b1_g0          2.802          13.155                3.580         45005
+201   tuned-ga-b2  ga_s0.5_b2_g0          2.045          12.871                2.515         45005
+201   tuned-ga-b4  ga_s0.5_b4_g0          1.619          12.573                2.151         45005
+201   tuned-ga-b8  ga_s0.5_b8_g0          1.533          12.411                2.077         45005
+201            gd       gd_lr0.1          2.608          12.700               12.346         45001
+202   tuned-ga-b1  ga_s0.5_b1_g0          2.804          13.238                3.212         45005
+202   tuned-ga-b2  ga_s0.5_b2_g0          2.060          12.892                2.434         45005
+202   tuned-ga-b4  ga_s0.5_b4_g0          1.625          12.507                2.041         45005
+202   tuned-ga-b8  ga_s0.5_b8_g0          1.539          12.402                1.918         45005
+202            gd       gd_lr0.1          3.303          12.674               32.535         45001
+203   tuned-ga-b1  ga_s0.5_b1_g0          2.710          13.117                3.202         45005
+203   tuned-ga-b2  ga_s0.5_b2_g0          2.013          12.828                2.433         45005
+203   tuned-ga-b4  ga_s0.5_b4_g0          1.627          12.489                2.033         45005
+203   tuned-ga-b8  ga_s0.5_b8_g0          1.539          12.354                1.936         45005
+203            gd       gd_lr0.1          2.529          12.651               20.540         45001
+204   tuned-ga-b1  ga_s0.5_b1_g0          2.760          13.105                3.228         45005
+204   tuned-ga-b2  ga_s0.5_b2_g0          2.020          12.794                2.596         45005
+204   tuned-ga-b4  ga_s0.5_b4_g0          1.628          12.536                2.018         45005
+204   tuned-ga-b8  ga_s0.5_b8_g0          1.534          12.351                1.957         45005
+204            gd       gd_lr0.1          2.519          12.620               18.387         45001
+205   tuned-ga-b1  ga_s0.5_b1_g0          2.751          13.101                3.286         45005
+
+[files]
+dev_ga_s0.15_b2_g0_seed1.pt
+dev_ga_s0.15_b2_g0_seed2.pt
+dev_ga_s0.1_b2_g0_seed1.pt
+dev_ga_s0.1_b2_g0_seed2.pt
+dev_ga_s0.25_b2_g0_seed1.pt
+dev_ga_s0.25_b2_g0_seed2.pt
+dev_ga_s0.35_b2_g0_seed1.pt
+dev_ga_s0.35_b2_g0_seed2.pt
+dev_ga_s0.5_b2_g0_seed1.pt
+dev_ga_s0.5_b2_g0_seed2.pt
+dev_ga_s0.7_b2_g0_seed1.pt
+dev_ga_s0.7_b2_g0_seed2.pt
+dev_ga_s1_b2_g0_seed1.pt
+dev_ga_s1_b2_g0_seed2.pt
+dev_gd_lr0.01_seed1.pt
+dev_gd_lr0.01_seed2.pt
+dev_gd_lr0.03_seed1.pt
+dev_gd_lr0.03_seed2.pt
+dev_gd_lr0.1_seed1.pt
+dev_gd_lr0.1_seed2.pt
+state.pt
+test_gd_seed0.pt
+test_gd_seed200.pt
+test_gd_seed201.pt
+test_gd_seed202.pt
+test_gd_seed203.pt
+test_gd_seed204.pt
+test_tuned-ga-b1_seed0.pt
+test_tuned-ga-b1_seed200.pt
+test_tuned-ga-b1_seed201.pt
+test_tuned-ga-b1_seed202.pt
+test_tuned-ga-b1_seed203.pt
+test_tuned-ga-b1_seed204.pt
+test_tuned-ga-b1_seed205.pt
+test_tuned-ga-b2_seed0.pt
+test_tuned-ga-b2_seed200.pt
+test_tuned-ga-b2_seed201.pt
+test_tuned-ga-b2_seed202.pt
+test_tuned-ga-b2_seed203.pt
+test_tuned-ga-b2_seed204.pt
+test_tuned-ga-b4_seed0.pt
+test_tuned-ga-b4_seed200.pt
+test_tuned-ga-b4_seed201.pt
+test_tuned-ga-b4_seed202.pt
+test_tuned-ga-b4_seed203.pt
+test_tuned-ga-b4_seed204.pt
+test_tuned-ga-b8_seed0.pt
+test_tuned-ga-b8_seed200.pt
+test_tuned-ga-b8_seed201.pt
+test_tuned-ga-b8_seed202.pt
+test_tuned-ga-b8_seed203.pt
+test_tuned-ga-b8_seed204.pt
+tuning.png
