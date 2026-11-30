@@ -1,6 +1,6 @@
 {
  "what": "the knob path job 1355's controller played on each test problem, one value per decision",
- "source_run": "train_rl_controller_2026-11-25_2054_job1355",
+ "source_run": "outputs/rl_crosstalk_55modes_5masks (job 1355)",
  "reward": "crosstalk",
  "n_modes": 55,
  "planes": 5,

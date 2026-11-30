@@ -1,7 +1,7 @@
 """Small helpers shared by the experiment scripts: the run folder, the git commit, the
 plain-text tables of run.log, and the colour picture of a complex field.
 
-A run writes everything into one folder, outputs/<run name>_<date_time>[_job<slurm id>]/,
+A run writes everything into one folder named for what the run is, outputs/<run name>/,
 and describes itself in a fixed-structure run.log (sections like [run], [results]).
 """
 from __future__ import annotations
@@ -26,13 +26,16 @@ def git_commit() -> str:
         return ""
 
 
-def run_folder(root: Path, run_name: str) -> Path:
-    """Create and return outputs/<run_name>_<date_time>[_job<slurm id>]/."""
-    name = f"{run_name}_{datetime.now().strftime('%Y-%m-%d_%H%M')}"
-    if os.environ.get("SLURM_JOB_ID"):
-        name += f"_job{os.environ['SLURM_JOB_ID']}"
+def run_folder(root: Path, name: str) -> Path:
+    """outputs/<name>/, created if it does not exist yet.
+
+    A run is named for what it is, not for when it happened: "rl_crosstalk_55modes_5masks", not a
+    timestamp. When it happened, on which host and under which Slurm job id is recorded in run.log,
+    which is where you look anyway. Running the same thing again therefore lands in the same folder
+    and continues it, because every script skips the work whose file is already there.
+    """
     folder = Path(root) / name
-    folder.mkdir(parents=True, exist_ok=False)
+    folder.mkdir(parents=True, exist_ok=True)
     return folder
 
 

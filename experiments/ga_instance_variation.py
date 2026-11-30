@@ -9,7 +9,7 @@ mixed with a random unitary matrix (`make_instance`, seed k). Seeds 1-10 are the
 set: they are used to choose T_max and the noise level, so the final evaluation must use
 other seeds.
 
-Everything goes into one folder, outputs/ga_instance_variation_<date_time>[_job<slurm id>]/:
+Everything goes into one folder, outputs/ga_instance_variation/:
   run.log                  every number from the run (nothing is printed to the console)
   instance<k>.pt           masks, traces and final metrics of instance k
   analysis.log, *.png      made at the end by analyse_ga_instance_variation.py

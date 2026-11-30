@@ -25,7 +25,7 @@ RL is "better" than a method when it has clearly less crosstalk, and "better tha
 against every method in use (another controller is compared too, but is not one of them). Worst-mode
 crosstalk, fidelity and speed are measured and shown everywhere, but decide nothing.
 
-Writes outputs/method_comparison_<date_time>/ (or --out):
+Writes outputs/comparison/<N>modes_<M>masks/ (or --out); with --sizes, outputs/comparison/across_sizes/:
   analysis.log               every number: sources, summary per method, every design, the verdict against each
                              method, the measuring-cost check, all four margins over plain GA, behaviour, robustness
   comparison.pt              the size and each RL run's margins, for --sizes
@@ -119,7 +119,10 @@ def folder_setup(folder: Path) -> tuple[dict, dict | None]:
     if (folder / "checkpoint.pt").exists():
         state = torch.load(folder / "checkpoint.pt", weights_only=True)["state"]
         return {"reward": "crosstalk", **state["args"]}, state   # runs before --reward existed trained on crosstalk
-    return torch.load(folder / "state.pt", weights_only=True)["args"], None
+    for name in ("settings.pt", "state.pt"):                     # state.pt: folders written before 2026-11-30
+        if (folder / name).exists():
+            return torch.load(folder / name, weights_only=True)["args"], None
+    raise SystemExit(f"{folder} has no checkpoint.pt or settings.pt, so the size of its designs is unknown")
 
 
 def load_methods(folders: list[Path]) -> list[Method]:
@@ -1010,7 +1013,7 @@ def across_sizes(folders: list[Path], out: Path | None = None) -> Path:
         e["yes"] = bool(adjusted < SIGNIFICANCE and e["median"] > 0)
     sizes = sorted({(e["modes"], e["masks"]) for e in entries}, key=lambda s: (s[0] / s[1], s[0]))
     labels = list(dict.fromkeys(e["label"] for e in entries))
-    out = out or run_folder(Path("outputs"), "method_comparison")
+    out = out or run_folder(Path("outputs"), "comparison/across_sizes")
 
     fig, ax = plt.subplots(figsize=(max(7, 2.2 * len(sizes)), 5.5))
     for k, label in enumerate(labels):
@@ -1058,9 +1061,9 @@ def across_sizes(folders: list[Path], out: Path | None = None) -> Path:
 
 def analyse(folders: list[Path], out: Path | None = None, problem_seed: int = 0, robustness_problems: int = 0) -> Path:
     """Compare every method found in `folders` (one size); write everything into `out` (default: a new
-    outputs/method_comparison_<date_time>/). A single training run calls this on itself at its end."""
+    outputs/comparison/<N>modes_<M>masks/). A single training run calls this on itself at its end."""
     methods = load_methods([Path(f) for f in folders])
-    out = out or run_folder(Path("outputs"), "method_comparison")
+    out = out or run_folder(Path("outputs"), f"comparison/{size_of(methods)[0]}modes_{size_of(methods)[1]}masks")
     seeds = common_problems(methods)
     recomputed = robustness = None
     results = verdicts(methods, seeds) if seeds else []
@@ -1110,7 +1113,7 @@ def main() -> None:
     p.add_argument("--problem", type=int, default=0, help="test problem for the problem pictures (0 = the authors' original)")
     p.add_argument("--robustness", type=int, default=0, metavar="N",
                    help="hardware-error test on the first N test problems (CPU, minutes per problem); 0 = off")
-    p.add_argument("--out", type=Path, default=None, help="output folder (default: a new outputs/method_comparison_<date_time>/)")
+    p.add_argument("--out", type=Path, default=None, help="output folder (default: outputs/comparison/<N>modes_<M>masks/)")
     args = p.parse_args()
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)

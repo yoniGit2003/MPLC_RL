@@ -58,8 +58,10 @@ for each step, then report results.
   (quick when already installed), prints `torch ... cuda available: ...`, then runs the script as a module
   (`python -m experiments.<script>`) with `--device cuda --single` plus the given arguments.
   (Before 2026-11-29 the scripts sat at the top level and the job file was `cluster_job.sbatch`; jobs.log uses those names.)
-- Each script writes its own folder, `outputs/<script name>_<date_time>_job<jobid>/` (e.g. `wfm_vs_ga_sorter_...`,
-  `ga_instance_variation_...`). The folder name contains the job ID, so `jobs.log` is enough to find it.
+- Each script writes one folder under `outputs/`, named for what the run is and not for when it ran:
+  `rl_crosstalk_55modes_5masks/`, `baselines/55modes_5masks/`. The Slurm job id is in that folder's
+  `run.log` (and in `jobs.log` locally), so a job id still finds its folder: `grep -l <jobid> outputs/*/run.log`.
+  Running the same command again continues that folder instead of making a second one.
 - Set the job name and time limit at submission (`--job-name=<script name> --time=<limit>`); the file's default
   limit is 6 h. Ask for a realistic limit: the GPUs are shared.
 - One GPU per job. Two-GPU training (`--workers 2` on srvr-3) was removed on 2026-11-29: srvr-3 was down for days

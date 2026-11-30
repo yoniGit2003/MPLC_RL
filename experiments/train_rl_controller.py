@@ -13,7 +13,7 @@ What the controller is trained for (--reward, rl/env.py):
 Whatever it is trained for, everything is measured: crosstalk, efficiency, worst mode and fidelity,
 during training, during validation, and against plain GA and WFM on the test problems.
 
-Phases (a stopped run continues with --resume; finished work is not repeated):
+Phases (running the same command again continues the run; finished work is not repeated):
   1. baseline   plain GA on the validation problems: its curve is the reference "GA" during training
   2. training   rounds of: play `episodes_per_round` episodes on new training problems with the current
                 policy, then one PPO update. Every `validate_every` rounds the policy plays the
@@ -26,9 +26,13 @@ Everything runs in one process on one device: the designs on the GPU (rl/designs
 networks on the CPU.
 
 Starting from a trained controller (--init-policy outputs/<run>/policy_best.pt), e.g. at another size:
-  --rounds 0   no training: the trained controller as it is, on new problems (zero-shot transfer, plan's C4)
+  --rounds 0   no training: the trained controller as it is, on new problems (zero-shot transfer)
   --rounds N   N rounds of training first (fine-tuning)
 The reward and the observation scaling come from the saved controller.
+
+A run is named for what it is, outputs/rl_<reward>_<N>modes_<M>masks[_no_retraining|_fine_tuned][_seed<k>]/,
+and running the same command again continues it: the checkpoint is picked up, finished test designs are
+kept, and `--rounds 100` or more `--test-seeds` simply carry on from where the run stopped.
 
 All designs get the same design cost: plain GA's for `iterations` iterations (45,005 propagations at 5
 planes); the controller's interventions are paid from it. WFM runs 1000 iterations as in Stage A.
@@ -36,7 +40,7 @@ planes); the controller's interventions are paid from it. WFM runs 1000 iteratio
 Problem seeds (make_instance), kept apart so that no decision is taken on test problems:
   1-10 development (Stage A, tuned GA), 100+ validation, 0 and 200+ test, 10000+ training.
 
-Everything goes into one folder, outputs/train_rl_controller_<reward>_<date_time>[_job<id>]/:
+Everything goes into one folder, outputs/rl_<reward>_<N>modes_<M>masks[...]/:
   run.log                    every number (fixed structure, rewritten after every round and after the test)
   checkpoint.pt              all that is needed to resume: networks, optimiser, observation scaling, history
   policy_best.pt             the trained controller: network weights + observation scaling + its round
@@ -47,8 +51,8 @@ Everything goes into one folder, outputs/train_rl_controller_<reward>_<date_time
 
 Examples (from the project root):
     python -m experiments.train_rl_controller
-    python -m experiments.train_rl_controller --resume outputs/<run> --rounds 100
-    python -m experiments.train_rl_controller --resume outputs/<run> --test-seeds 0 200 201 ... 229   # 30 test problems
+    python -m experiments.train_rl_controller --rounds 100                      # continue the same run further
+    python -m experiments.train_rl_controller --test-seeds 0 200 201 ... 229    # add test problems to it
     python -m experiments.train_rl_controller --init-policy outputs/<run>/policy_best.pt --n-modes 40 --planes 4 --rounds 0
 """
 from __future__ import annotations
@@ -76,7 +80,7 @@ from rl.env import PERTURBATIONS, REWARD_METRICS, REWARDS, EnvConfig, observatio
 from rl.ga_comparison import METRICS, GACurve, margins, margins_against, score, summary_table, verdict
 from rl.ppo import ActorCritic, ObservationNorm, PPOConfig, ppo_update, training_batch
 
-RUN_NAME = "train_rl_controller"
+RUN_NAME = "rl"   # the folder is rl_<reward>_<N>modes_<M>masks; the script keeps its descriptive name
 TRAIN_SEED_START = 10_000
 DEFAULT_TEST_SEEDS = [0] + list(range(200, 210))
 METHODS = ["wfm", "ga", "rl"]
@@ -116,7 +120,6 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--reward", choices=REWARDS, default="crosstalk_keep_efficiency")
     p.add_argument("--data", type=Path, default=DATA_PATH, help="built automatically if missing")
     p.add_argument("--out-root", type=Path, default=Path("outputs"))
-    p.add_argument("--resume", type=Path, default=None, help="run folder to continue; its settings are reused")
     p.add_argument("--init-policy", type=Path, default=None,
                    help="start from this trained controller (a policy_best.pt); its reward replaces --reward")
     p.add_argument("--n-modes", type=int, default=55)
@@ -129,7 +132,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--validate-every", type=int, default=5)
     p.add_argument("--validation-seeds", type=int, nargs="+", default=[100, 101])
     p.add_argument("--test-seeds", type=int, nargs="+", default=None,
-                   help="default: 0 and 200-209; with --resume, the test problems to (also) run, e.g. 0 200-229 for 30")
+                   help="default: 0 and 200-209; on a run that already exists these are added to its own")
     p.add_argument("--seed", type=int, default=0, help="network initialisation and action sampling")
     p.add_argument("--single", action="store_true", help="complex64 instead of complex128 (halves memory)")
     p.add_argument("--device", choices=["cuda", "cpu"], default="cuda" if torch.cuda.is_available() else "cpu")
@@ -298,26 +301,40 @@ def load_policy(path: Path, hidden: int) -> tuple[ActorCritic, ObservationNorm, 
     return model, norm, {**saved, "reward": reward}
 
 
+def run_name(args: dict) -> str:
+    """What this run is, which is also where it goes: rl_<reward>_<N>modes_<M>masks, plus what makes
+    it a different run from another with the same reward and size."""
+    name = f"{RUN_NAME}_{args['reward']}_{args['n_modes']}modes_{args['planes']}masks"
+    if args.get("init_policy"):
+        name += "_no_retraining" if args["rounds"] == 0 else "_fine_tuned"
+    if args.get("seed"):
+        name += f"_seed{args['seed']}"
+    return name
+
+
 def main() -> None:
     cli = parse_args()
     hidden = PPOConfig.hidden
     start_policy = None
-    if cli.resume:
-        folder = cli.resume
-        checkpoint = torch.load(folder / "checkpoint.pt", weights_only=True)
-        saved = {"reward": "crosstalk", **checkpoint["state"]["args"]}   # runs before --reward existed trained on crosstalk
-        saved.pop("workers", None)   # runs from when episodes could be played on several GPUs
-        args = {**saved, "rounds": cli.rounds, "device": cli.device}
-        if cli.test_seeds is not None:   # e.g. more test problems for a finished run; finished ones are reused
-            args["test_seeds"] = sorted(set(saved["test_seeds"]) | set(cli.test_seeds))
-    else:
-        checkpoint = None
-        args = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(cli).items() if k != "resume"}
-        args["test_seeds"] = cli.test_seeds or DEFAULT_TEST_SEEDS
-        if cli.init_policy:
-            start_policy = load_policy(cli.init_policy, hidden)
-            args["reward"] = start_policy[2]["reward"]
-        folder = run_folder(cli.out_root, f"{RUN_NAME}_{args['reward']}")
+    args = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(cli).items()}
+    args["test_seeds"] = cli.test_seeds or DEFAULT_TEST_SEEDS
+    if cli.init_policy:
+        start_policy = load_policy(cli.init_policy, hidden)
+        args["reward"] = start_policy[2]["reward"]
+    folder = run_folder(cli.out_root, run_name(args))
+    # The folder is named after the run, so finding a checkpoint there means this very run was
+    # interrupted: continue it rather than start again on top of it.
+    checkpoint_path = folder / "checkpoint.pt"
+    checkpoint = torch.load(checkpoint_path, weights_only=True) if checkpoint_path.exists() else None
+    if checkpoint:
+        saved = {"reward": "crosstalk", **checkpoint["state"]["args"]}   # runs from before --reward existed
+        saved.pop("workers", None)       # runs from when episodes could be played on several GPUs
+        differs = [k for k in ("n_px", "chunk", "iterations") if saved.get(k) != args[k]]
+        if differs:
+            raise SystemExit(f"{folder} holds a run with a different {', '.join(differs)}; "
+                             f"use --out-root to put this one somewhere else")
+        args = {**saved, "rounds": cli.rounds, "device": cli.device,
+                "test_seeds": sorted(set(saved["test_seeds"]) | set(args["test_seeds"]))}
     log_path = folder / "run.log"
     torch.manual_seed(args["seed"])
 

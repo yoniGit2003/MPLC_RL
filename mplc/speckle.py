@@ -84,14 +84,6 @@ def lp_modes(n_px: int, core_radius_px: float, v: float) -> np.ndarray:
     return np.array(modes)
 
 
-def captured_power(speckle: np.ndarray, modes: np.ndarray) -> np.ndarray:
-    """For each speckle mode, the fraction of its power inside the span of `modes`."""
-    basis, _ = np.linalg.qr(modes.reshape(len(modes), -1).T)
-    return (np.abs(speckle.reshape(len(speckle), -1) @ basis.conj()) ** 2).sum(axis=1)
-
-
-# ---------------------------------------------------------------- our extra modes
-
 def _random_unitary_np(n: int, seed: int) -> np.ndarray:
     """A random n x n unitary matrix (uniform, 'Haar'), fully determined by `seed`. NumPy version,
     used only to make our 23 modes; problem instances use the PyTorch one in sorter.py."""

@@ -5,34 +5,32 @@
   ablation     a trained controller's own recorded knob path, replayed with only some knobs switched
                on (rl/env.py RecordedSchedule). This asks which part of what the controller learned did
                the work: the step-size shape, the beta ramp, or the two together.
-  tuned GA     (--tuned-ga, off by default) the authors' GA with a fixed step-size schedule. Job 1748
-               showed this family is worthless here: the best of seven decays gained 0.01 dB while the
-               controller gains 0.73 dB, and decaying further made it worse. The ablation replaces it,
-               because it replays the controller's real path, which rises to 2.1x before it falls.
+Tuned GA (the authors' GA under a fixed step-size schedule) is not here: job 1748 settled it, with the
+best of seven decays gaining 0.01 dB where the controller gains 0.73 dB, and decaying further being
+worse. The ablation replaces it and asks more, because it replays the controller's real path, which
+rises to 2.1x before it falls -- a shape no decay can express.
 
-Phases; a stopped run continues with --resume, and every finished design is reused, so pointing a new
-run at an older folder only fills in what is missing:
+Phases. Everything is skipped if its file is already in the folder, so running this again continues it:
   1. tuning     vanilla GD at each learning rate in LEARNING_RATES, on development problems only
                 (default 1 2; never on validation or test problems). Lowest mean final crosstalk wins.
-                With --tuned-ga, the step-size schedules of STEP_ENDS are tuned the same way.
-  2. test       the chosen GD, the ablation variants (--schedules), and the chosen schedule
-                (--tuned-ga) on the test problems (default 0 and 200-209), each with its masks.
+  2. test       the chosen GD and the ablation variants (--schedules) on the test problems
+                (default 0 and 200-209), each with its masks.
 
 All designs: padded metrics at the same design costs as the RL runs, and plain GA's budget.
 
-Everything goes into one folder, outputs/baselines_<date_time>[_job<id>]/ (or the --resume folder):
-  run.log                          every number: the tuning table, the choices, the test results
-  state.pt                         the run's settings (for --resume)
+One folder per problem size, outputs/baselines/<N>modes_<M>masks/, so everything ever compared at that
+size sits together (job 1748's designs are in outputs/baselines/55modes_5masks/ for exactly this reason):
+  run.log                          every number: the tuning table, the choice, the test results
+  settings.pt                      the size and budget these designs were made with
   dev_<config>_seed<k>.pt          trace and final metrics of each tuning design
   test_gd_seed<k>.pt               vanilla GD on a test problem, with its masks
   test_schedule-<knobs>_seed<k>.pt one ablation variant on a test problem, with its masks
-  test_tuned-ga-b<beta>_seed<k>.pt (--tuned-ga) the chosen schedule at that beta
+  test_tuned-ga-b<beta>_seed<k>.pt tuned GA, from job 1748, before it was dropped
   tuning.png                       every tried configuration on the development problems
 
 Examples (from the project root):
     python -m experiments.baselines --schedules schedules_job1355.json      # 55 modes, 5 masks: GD + the ablation
     python -m experiments.baselines --n-modes 70 --planes 5                 # vanilla GD at another size
-    python -m experiments.baselines --resume outputs/<older folder> --schedules schedules_job1355.json
 """
 from __future__ import annotations
 
@@ -53,12 +51,10 @@ from mplc.gradient_descent import GDConfig
 from mplc.run_log import git_commit, key_values, now, pct, run_folder, table
 from mplc.sorter import DATA_PATH
 from rl.designs import DesignPlayer, design_job
-from rl.env import GASchedule, RecordedSchedule
+from rl.env import RecordedSchedule
 
 RUN_NAME = "baselines"
 LEARNING_RATES = [0.01, 0.03, 0.1, 0.3]   # Adam, radians per step; 0.1 was the best of the first three
-STEP_ENDS = [1.0, 0.7, 0.5, 0.35, 0.25, 0.15, 0.1]      # --tuned-ga only; 1.0 = the authors' constant step
-TUNED_GA_BETAS = [1.0, 2.0, 4.0, 8.0]                   # --tuned-ga only
 # Which knobs each ablation variant replays. "all" is the controller's whole path, so it shows how much
 # of the controller is the schedule alone; the others say which knob carried it.
 ABLATIONS = {"schedule-step": ("step",), "schedule-beta": ("beta",),
@@ -70,7 +66,7 @@ TEST_COLUMNS = ["seed", "method", "config", "crosstalk_pct", "crosstalk_db", "ef
                 "worst_crosstalk_pct", "propagations"]
 DEFINITIONS = [
     "tuning rows: means over the development problems; the lowest crosstalk wins, per kind",
-    "gd_lr<rate>: vanilla GD; ga_s<step_end>_b<beta>_g<gamma>: GA with a fixed step-size schedule (--tuned-ga)",
+    "gd_lr<rate>: vanilla GD; ga_s<step_end>_b<beta>_g<gamma>: tuned GA, from job 1748 (not run any more)",
     "schedule-<knobs>: the controller's recorded path for that problem, replaying only those knobs; "
     "a knob that is off stays at the authors' value all design long",
     "all crosstalk/efficiency numbers padded, in %; crosstalk_db = 10 log10 of the fraction",
@@ -81,10 +77,8 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--data", type=Path, default=DATA_PATH)
     p.add_argument("--out-root", type=Path, default=Path("outputs"))
-    p.add_argument("--resume", type=Path, default=None, help="run folder to continue; its settings are reused")
     p.add_argument("--schedules", type=Path, default=None,
                    help="a controller's recorded paths (schedules_job1355.json): runs the ablation variants")
-    p.add_argument("--tuned-ga", action="store_true", help="also tune and run the fixed step-size schedules")
     p.add_argument("--n-modes", type=int, default=55)
     p.add_argument("--planes", type=int, default=5)
     p.add_argument("--n-px", type=int, default=700)
@@ -95,10 +89,6 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--single", action="store_true", help="complex64 instead of complex128 (halves memory)")
     p.add_argument("--device", choices=["cuda", "cpu"], default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
-
-
-def ga_key(s: GASchedule) -> str:
-    return f"ga_s{s.step_end:g}_b{s.beta:g}_g{s.gamma:g}"
 
 
 def gd_key(c: GDConfig) -> str:
@@ -114,7 +104,7 @@ def load_schedules(path: Path, n_modes: int, planes: int) -> dict[int, dict]:
 
     `path` is either a training run's folder (its test_rl_*.pt designs are read) or the small JSON
     those were written to, which is what the cluster gets: schedules_job1355.json was made from
-    outputs/train_rl_controller_2026-11-25_2054_job1355 this way.
+    outputs/rl_crosstalk_55modes_5masks this way.
     """
     path = Path(path)
     if path.is_dir():
@@ -200,17 +190,9 @@ def plot_tuning(tuning: Tuning, chosen: dict, path: Path) -> None:
 
 def main() -> None:
     cli = parse_args()
-    if cli.resume:
-        folder = cli.resume
-        saved = torch.load(folder / "state.pt", weights_only=True)["args"]
-        for gone in ("select", "betas"):   # folders written before the dial settings chose one configuration
-            saved.pop(gone, None)
-        args = {**saved, "device": cli.device, "tuned_ga": cli.tuned_ga,
-                "schedules": str(cli.schedules) if cli.schedules else None}
-    else:
-        folder = run_folder(cli.out_root, RUN_NAME)
-        args = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(cli).items() if k != "resume"}
-    torch.save({"args": args}, folder / "state.pt")
+    args = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(cli).items()}
+    folder = run_folder(cli.out_root, f"{RUN_NAME}/{cli.n_modes}modes_{cli.planes}masks")
+    torch.save({"args": args}, folder / "settings.pt")   # the size and budget, for compare_methods
     log_path = folder / "run.log"
     setup = {**args, "reward": "crosstalk"}   # the reward does not matter here: no controller is trained
     player = DesignPlayer(setup, torch.device(args["device"]))
@@ -233,30 +215,19 @@ def main() -> None:
             log("tuning: vanilla GD")
             tuning.run(gd_key(GDConfig(learning_rate=rate)), "gd", GDConfig(learning_rate=rate))
         chosen = {"gd": tuning.best("gd")}
-        if args["tuned_ga"]:
-            for step_end in STEP_ENDS:
-                log("tuning: the fixed step-size schedules")
-                tuning.run(ga_key(GASchedule(step_end=step_end)), "ga", GASchedule(step_end=step_end))
-            chosen["ga"] = tuning.best("ga")
         plot_tuning(tuning, chosen, folder / "tuning.png")
 
         # 2. the test problems: the chosen GD, every ablation variant, and (optionally) tuned GA's dials
         jobs = {"gd": ("gd", tuning.results[chosen["gd"]]["config"])}
-        if args["tuned_ga"]:
-            step_end = tuning.results[chosen["ga"]]["config"].step_end
-            jobs.update({f"tuned-ga-b{b:g}": ("schedule", GASchedule(step_end=step_end, beta=b))
-                         for b in TUNED_GA_BETAS})
         for seed in args["test_seeds"]:
             test[seed] = {}
             for method, (kind, config) in jobs.items():
                 path = folder / f"test_{method}_seed{seed}.pt"
-                key = gd_key(config) if kind == "gd" else ga_key(config)
+                key = gd_key(config)
                 record = torch.load(path, weights_only=True) if path.exists() else None
                 if record is None or record.get("config_key") != key:
                     log(f"test: {method} on problem {seed}")
-                    job = design_job(kind, seed, keep="masks", schedule=config if kind == "schedule" else None,
-                                     gd=config if kind == "gd" else None)
-                    record = {**player.play([job])[0], "config_key": key}
+                    record = {**player.play([design_job(kind, seed, keep="masks", gd=config)])[0], "config_key": key}
                     record.pop("steps", None)
                     torch.save(record, path)
                 test[seed][method] = record

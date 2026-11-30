@@ -1,6 +1,6 @@
 """Design the speckle sorter with WFM and GA over a grid of mode and plane counts.
 
-Everything goes into one folder, outputs/wfm_vs_ga_sorter_<date_time>[_job<slurm id>]/:
+Everything goes into one folder, outputs/wfm_vs_ga_sorter/:
   run.log                  every number from the run (nothing is printed to the console)
   <method>_N<n>_M<m>.pt    masks, trace and final metrics of each design
   *.png                    figures, made at the end by analyse_wfm_vs_ga_sorter.py

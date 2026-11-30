@@ -1,5 +1,8 @@
-"""The experiments. Each script makes one kind of run into its own folder outputs/<script name>_<date_time>[_job<id>]/;
-the analyse_* / compare_* scripts read finished folders (and are also called at the end of a run).
+"""The experiments. Each script writes one folder under outputs/, named for what the run is rather than
+for when it happened (outputs/rl_crosstalk_55modes_5masks/, outputs/baselines/55modes_5masks/); the date,
+the host and the Slurm job id are in that folder's run.log. Running the same thing again continues it,
+because every script skips the work whose file is already there. The analyse_* / compare_* scripts read
+finished folders (and are also called at the end of a run).
 
 Run from the project root as modules, e.g. `python -m experiments.train_rl_controller`
 (on the cluster: `sbatch cluster/job.sbatch experiments/train_rl_controller.py ...`, see CLUSTER.md).
