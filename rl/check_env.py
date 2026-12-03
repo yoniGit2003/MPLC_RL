@@ -87,8 +87,10 @@ def main() -> None:
     results.append(report("a new controller's 3 means beta 2**3 = 8; an old one's 3 means beta 3; 7 is cut to 5",
                           new.to_action(*numbers).beta == 8.0 and old.to_action(*numbers).beta == 3.0
                           and old.to_action(torch.tensor([0.0, 7.0, 0.0, 1.0]), *numbers[1:]).beta == 5.0))
-    starts = new.to_action(new.act(np.zeros(4, dtype=np.float32), deterministic=True)["continuous"], *numbers[1:]).beta
-    results.append(report(f"an untrained controller starts at the authors' beta 2 ({starts:.3f})", abs(starts - 2.0) < 0.1))
+    for start, model in [(2.0, new), (8.0, ActorCritic(4, 8, beta_start=8.0))]:
+        plays = model.to_action(model.act(np.zeros(4, dtype=np.float32), deterministic=True)["continuous"], *numbers[1:]).beta
+        results.append(report(f"an untrained controller with beta_start {start:g} plays beta {plays:.3f}",
+                              abs(plays / start - 1) < 0.05))
 
     # 4. The rewards: each episode's rewards add up to the quantity that reward optimises, and the
     #    trace records every metric at every pause.

@@ -102,6 +102,19 @@ def ga_key(s: GASchedule) -> str:
     return f"ga_b{s.beta:g}"
 
 
+def tuned_beta(folder: Path) -> float:
+    """The beta that won the sweep kept in `folder`: the lowest mean final crosstalk over its development
+    designs (dev_ga_b<beta>_seed<k>.pt), i.e. the same choice --tune-beta makes. The RL training reads it
+    to start its controller at tuned GA (train_rl_controller.py --beta-start tuned)."""
+    crosstalk: dict[float, list[float]] = {}
+    for path in Path(folder).glob("dev_ga_b*_seed*.pt"):
+        beta = float(path.stem.removeprefix("dev_ga_b").split("_seed")[0])
+        crosstalk.setdefault(beta, []).append(torch.load(path, weights_only=True)["final"]["crosstalk"])
+    if not crosstalk or len({len(v) for v in crosstalk.values()}) != 1:
+        raise SystemExit(f"{folder} holds no finished beta sweep (run baselines.py --tune-beta at this size first)")
+    return min(crosstalk, key=lambda beta: float(np.mean(crosstalk[beta])))
+
+
 def gd_key(c: GDConfig) -> str:
     return f"gd_lr{c.learning_rate:g}"
 

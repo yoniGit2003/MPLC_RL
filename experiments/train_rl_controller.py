@@ -33,8 +33,12 @@ The reward, the observation scaling and how beta is chosen come from the saved c
 Beta (--beta-max): since 2026-12-03 the controller chooses beta on a log2 scale, up to 64 by default.
 Before, it chose beta itself, capped at 5 (jobs 1355 and 1721); their folders have no _beta-max suffix,
 and `--beta-max 5` continues them.
+Where it starts (--beta-start): an untrained controller plays the authors' GA (beta 2). With
+`--beta-start tuned` it plays tuned GA instead, the best constant beta of baselines.py --tune-beta at this
+size, so training does not spend its rounds finding what a short sweep finds, and anything it learns
+beyond that is a gain over tuned GA. (Job 1355 moved beta only from 2 to 3.3 in its 60 rounds.)
 
-A run is named for what it is, outputs/rl_<reward>_<N>modes_<M>masks[_beta-max<b>][_no_retraining|_fine_tuned][_seed<k>]/,
+A run is named for what it is, outputs/rl_<reward>_<N>modes_<M>masks[_beta-max<b>][_beta-start<b>][_no_retraining|_fine_tuned][_seed<k>]/,
 and running the same command again continues it: the checkpoint is picked up, finished test designs are
 kept, and `--rounds 100` or more `--test-seeds` simply carry on from where the run stopped.
 
@@ -75,6 +79,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
+from experiments.baselines import tuned_beta
 from experiments.compare_methods import analyse
 from mplc.optics import SystemConfig
 from mplc.run_log import git_commit, key_values, now, pct, run_folder, table
@@ -87,7 +92,7 @@ from rl.ppo import BETA_MAX, ActorCritic, ObservationNorm, PPOConfig, ppo_update
 RUN_NAME = "rl"   # the folder is rl_<reward>_<N>modes_<M>masks; the script keeps its descriptive name
 # What runs and controllers from older code did not save: job 1355 trained on crosstalk before --reward
 # existed, and every controller before 2026-12-03 chose beta itself (not its log2), capped at 5.
-OLD_POLICY_DEFAULTS = {"reward": "crosstalk", "beta_max": 5.0, "log2_beta": False}
+OLD_POLICY_DEFAULTS = {"reward": "crosstalk", "beta_max": 5.0, "log2_beta": False, "beta_start": 2.0}
 TRAIN_SEED_START = 10_000
 DEFAULT_TEST_SEEDS = [0] + list(range(200, 210))
 METHODS = ["wfm", "ga", "rl"]
@@ -132,6 +137,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--beta-max", type=float, default=BETA_MAX,
                    help="the controller's highest beta (chosen on a log2 scale); runs before 2026-12-03 had 5 "
                         "and keep it when continued; a value other than the default is part of the folder name")
+    p.add_argument("--beta-start", default="2",
+                   help="the beta an untrained controller plays: a number (2 = the authors'), or 'tuned' = the best "
+                        "constant beta of the sweep in <out-root>/baselines/<N>modes_<M>masks, so that training "
+                        "starts from tuned GA; a value other than 2 is part of the folder name")
     p.add_argument("--n-modes", type=int, default=55)
     p.add_argument("--planes", type=int, default=5)
     p.add_argument("--n-px", type=int, default=700)
@@ -319,6 +328,8 @@ def run_name(args: dict) -> str:
         name += f"_beta-max{args['beta_max']:g}"
     if args.get("init_policy"):
         name += "_no_retraining" if args["rounds"] == 0 else "_fine_tuned"
+    elif args["beta_start"] != OLD_POLICY_DEFAULTS["beta_start"]:
+        name += f"_beta-start{args['beta_start']:g}"
     if args.get("seed"):
         name += f"_seed{args['seed']}"
     return name
@@ -331,6 +342,8 @@ def main() -> None:
     args = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(cli).items()}
     args["test_seeds"] = cli.test_seeds or DEFAULT_TEST_SEEDS
     args["log2_beta"] = args["beta_max"] != OLD_POLICY_DEFAULTS["beta_max"]   # --beta-max 5 continues an old run
+    args["beta_start"] = (tuned_beta(cli.out_root / "baselines" / f"{cli.n_modes}modes_{cli.planes}masks")
+                          if cli.beta_start == "tuned" else float(cli.beta_start))
     if cli.init_policy:
         start_policy = load_policy(cli.init_policy, hidden)
         args.update({k: start_policy[2][k] for k in ("reward", "beta_max", "log2_beta")})
@@ -356,7 +369,7 @@ def main() -> None:
     env_cfg = EnvConfig(chunk_iterations=args["chunk"], budget_iterations=args["iterations"], reward=args["reward"])
     n_obs = len(observation_names(args["reward"]))
     model, norm = (start_policy[0], start_policy[1]) if start_policy else (
-        ActorCritic(n_obs, hidden, args["beta_max"], args["log2_beta"]), ObservationNorm(n_obs))
+        ActorCritic(n_obs, hidden, args["beta_max"], args["log2_beta"], args["beta_start"]), ObservationNorm(n_obs))
     optimizer = torch.optim.Adam(model.parameters(), lr=ppo_cfg.learning_rate)
     state = {"args": args, "round": 0, "train_episodes": 0, "history": [], "validation_ga": None, "best_validation": None}
     if checkpoint:
@@ -371,7 +384,9 @@ def main() -> None:
         "slurm_job_id": os.environ.get("SLURM_JOB_ID", ""), "host": platform.node(),
         "device": player.device_name, "torch": torch.__version__, "single_precision": args["single"],
         "reward": args["reward"], "N": args["n_modes"], "M": args["planes"],
-        "beta_choice": f"{'log2 scale' if args['log2_beta'] else 'linear'}, 0 to {args['beta_max']:g}",
+        "beta_choice": f"{'log2 scale' if args['log2_beta'] else 'linear'}, 0 to {args['beta_max']:g}, "
+                       + ("as the starting controller had it" if args.get("init_policy")
+                          else f"an untrained controller plays {args['beta_start']:g}"),
         "init_policy": args.get("init_policy") or "", "policy_parameters": sum(p.numel() for p in model.parameters()),
     }
     test: dict[int, dict] = {}

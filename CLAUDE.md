@@ -128,12 +128,32 @@ What it means: tuned GA and the controller had the same limit, and the controlle
 designs at 3.3, never at 5). It chose beta itself with a spread of 0.3 around 2, so beta 5 was 10 spreads away.
 
 **Decided by the user, 2026-12-03: retrain with reward `crosstalk`** (crosstalk decides; keep it simple).
-Code ready and tested on the CPU: beta is chosen on a log2 scale like the step size (start at the authors' 2,
-one unit doubles it), limit 64; the run goes to `outputs/rl_crosstalk_55modes_5masks_beta-max64/`. Old
+Code ready and tested on the CPU: beta is chosen on a log2 scale like the step size (one unit doubles it),
+limit 64; the run goes to `outputs/rl_crosstalk_55modes_5masks_beta-max64_beta-start<b>/`. Old
 controllers (1355, 1721) load and play exactly as before (linear beta, limit 5).
+
+**Decided by the user, 2026-12-03 (after a review of the plan): the retrain starts from tuned GA, not from beta 2**
+(`--beta-start tuned`: an untrained controller plays the sweep's best constant beta). Why: job 1355 moved beta
+only from 2 to 3.3 in 60 rounds and its validation crosstalk was still falling at round 60 (2.03% → 1.75%), so
+a retrain from beta 2 would most likely end between plain GA and tuned GA for lack of rounds. Starting at tuned
+GA, "change nothing" equals the rival, and whatever is learned beyond it is the answer to question 2.
+
+**Two more findings of that review, both open:**
+- **The Holm rule cannot pass as coded.** With 11 test problems the smallest possible p is 0.00098 (11 of 11), and
+  `compare_methods.verdicts` corrects over every pair it prints (controllers and ablations against everything,
+  ~40), so even a perfect result gives 0.039 > 0.01. Proposed: correct only over one controller against the
+  methods in use (4-5 comparisons), and choose which controller to claim on the validation problems, not the test
+  problems. This changes the rule as written, so it waits for the user and the supervisor.
+- **All problems are alike**, so the controller has nothing to react to: its beta path is the same on all 11
+  test problems (2.39 → 1.17 → 3.30) and replaying it gives the controller's result within ±0.02%. On this task
+  "RL" is a search for one fixed schedule. It wins only if a beta that changes during the design beats the best
+  constant; if it does, the next fair rival is a hand-tuned beta ramp. Where a controller can offer more than a
+  constant is across problems: 70 modes without retraining, and tasks 2 and 3.
+- Also: crosstalk-only with beta up to 64 may give away more than 10% of the light (beta 5 already costs 3.7%); the log flags it.
 
 | What comes out | What we do |
 |---|---|
+| the redone sweep's best beta is 64, the top of its grid | the grid is too small: extend it before trusting the bar or the retrain's start |
 | the redone sweep's best beta is 5 | tuned GA at 1.547% is the bar for the retrained controller |
 | its best beta is above 5 | that is the new bar; the retrain's limit 64 reaches it |
 | the retrained controller beats tuned GA | question 2 is answered yes; it goes to 70 modes |
@@ -244,7 +264,7 @@ Two packages, physics and RL kept apart; experiments in `experiments/` (run as m
 - `rl/` (RL layer, and the playing of every design method):
   - `ga_comparison.py`: the yardstick: `GACurve`, `MarginTracker`, `margins`, `score`; for finished designs `margins_against`, `margin_statistics` / `summary_table` (Wilcoxon), `holm`, `verdict`, `complete_trace` (reads runs from before 2026-11-26).
   - `env.py`: `MPLCEnv` (reset(task) / step(Action)), `Action` (defaults = change nothing), `GASchedule` (fixed knob schedule = tuned GA; defaults = the authors' GA), `EnvConfig` (K=25, budget = plain GA's cost for 1500 iterations, reward), `REWARD_METRICS` (which margins over plain GA each reward's score is the smallest of: `crosstalk` none, `crosstalk_keep_efficiency` two, `beat_ga` all four), `observation_names(reward)` (24 numbers + one per margin). `env.ga_curve` must be set for the rewards that use margins.
-  - `ppo.py`: `ActorCritic` (its `to_action` turns the network's numbers into an `Action`; beta on a log2 scale up to `beta_max`, or linear up to 5 for controllers before 2026-12-03), `ObservationNorm`, `training_batch` (GAE), `ppo_update`.
+  - `ppo.py`: `ActorCritic` (its `to_action` turns the network's numbers into an `Action`; beta on a log2 scale up to `beta_max`, or linear up to 5 for controllers before 2026-12-03; `beta_start` is what an untrained one plays), `ObservationNorm`, `training_batch` (GAE), `ppo_update`.
   - `designs.py`: one design by any method, recorded the same way: `play_episode` (GA: plain, a `GASchedule`, or the controller), `DesignPlayer` (jobs of kind wfm / gd / plain / schedule / policy on one device), `design_job`. A record holds the trace (crosstalk, efficiency, worst mode and fidelity at every pause, against design cost), the final metrics per mode, the settings chosen, the interventions, `padded_evaluations` (the measuring cost) and optionally the masks.
   - `check_env.py`: acceptance check, `python -m rl.check_env` (tiny, CPU, ~3 min, PASS/FAIL): env = authors' GA, schedule = authors' GA, every action, every reward adding up to what it optimises, what a trace records, GD's cost and progress.
 - `experiments/` (each run writes one folder under `outputs/`, **named for what the run is, never for when it happened**: `rl_crosstalk_55modes_5masks/`, `baselines/55modes_5masks/`, `comparison/55modes_5masks/`. The date, the host and the Slurm job id live in that folder's `run.log`. Running the same thing again lands in the same folder and continues it, because every script skips the work whose file is already there. Each folder holds a fixed-structure `run.log` (every number; nothing printed), `.pt` records (plain dicts, `torch.load(weights_only=True)`) and figures; only `run.log`, `analysis.log` and the figures go into git):

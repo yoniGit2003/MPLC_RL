@@ -67,11 +67,14 @@ class PPOConfig:
 
 
 class ActorCritic(nn.Module):
-    def __init__(self, n_observations: int, hidden: int, beta_max: float = BETA_MAX, log2_beta: bool = True):
+    def __init__(self, n_observations: int, hidden: int, beta_max: float = BETA_MAX, log2_beta: bool = True,
+                 beta_start: float = 2.0):
+        """`beta_start` is the beta an untrained controller plays: the authors' 2, or the best constant
+        beta found by the sweep, so that "change nothing" is tuned GA and training starts from there."""
         super().__init__()
         self.beta_max, self.log2_beta = beta_max, log2_beta
-        parts = CONTINUOUS if log2_beta else [LINEAR_BETA if name == "log2_beta" else (name, value, spread)
-                                              for name, value, spread in CONTINUOUS]
+        beta_part = ("log2_beta", math.log2(beta_start), 0.3) if log2_beta else (LINEAR_BETA[0], beta_start, LINEAR_BETA[2])
+        parts = [beta_part if name == "log2_beta" else (name, value, spread) for name, value, spread in CONTINUOUS]
         self.actor = nn.Sequential(nn.Linear(n_observations, hidden), nn.Tanh(), nn.Linear(hidden, hidden), nn.Tanh())
         self.mean = nn.Linear(hidden, len(parts))
         self.log_std = nn.Parameter(torch.tensor([math.log(spread) for _, _, spread in parts]))
