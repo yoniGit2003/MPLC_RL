@@ -135,7 +135,19 @@ Later tasks
   there, between beta 2 and 4). It behaved like a constant beta of about 3: it moved along the curve, not below it.
 - **Job 1821 was put on hold** (`scontrol hold 1821`, 2026-12-03 ~23:15; `scontrol release 1821` undoes it): it would
   have started at beta 64, the controller's own limit, with a reward that only pays for crosstalk.
-- **Proposed, waiting for the user and the supervisor:** the rival is the curve. A controller is better if it has
+- **The question as the user now puts it (2026-12-03): can RL lower crosstalk while keeping or raising efficiency,
+  better than every other method?** That is a design **below tuned GA's curve**: less crosstalk at the same light.
+  Sliding along the curve is trading, which any fixed beta can do.
+- **A hint that it can** (designs we already have, each against a fixed beta that delivers the same light; the curve
+  is interpolated between beta 2 and 4 on the two development problems, so plain GA itself reads -0.10 dB):
+  the controller's **beta path alone is 0.41 dB below the curve** (1.787% at 12.83% efficiency, where a fixed beta
+  gives ~1.97%); beta + gamma 0.21 dB; the whole controller 0.11 dB; its step path -0.12 dB (nothing). Low beta
+  early and high beta late cuts crosstalk 13% for 0.3% of the light; its other moves spent light, which its
+  crosstalk-only reward did not mind.
+- **Being confirmed (job 1822):** tuned GA at beta 2.5, 3, 3.5 and 4 on the 11 test problems
+  (`baselines.py --curve-betas`), real curve points where those designs sit. If the beta path stays below the
+  curve, that is already a result: a beta that changes during the design beats every fixed beta at equal light.
+- **Then, not yet decided:** the rival is the curve. A controller is better if it has
   less crosstalk at no less light than a point on tuned GA's curve. For the retrain: start at one point beta* of
   the curve and reward the smaller of the crosstalk and efficiency margins over tuned GA at beta*
   (`crosstalk_keep_efficiency` with tuned GA as the reference instead of plain GA). Which beta* (how much light may

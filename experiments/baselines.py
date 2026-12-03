@@ -11,6 +11,9 @@
                is below what job 1355's controller reached (whose own beta was capped at 5 too).
                Until 2026-12-03 the environment also cut a schedule's beta at 5, so the designs then
                called beta 8, 16 and 32 were all beta 5; they were renamed ga_b5 / tuned-ga-b5.
+               The sweep without that cap (job 1819) found no best beta: more beta means less crosstalk
+               and less light, all the way up. So tuned GA is a curve, crosstalk against efficiency, and
+               --curve-betas runs chosen points of it on the test problems (test_tuned-ga-b<beta>_*).
                (A fixed step-size *schedule* is not tuned any more: the best of seven decays gained
                0.01 dB where the controller gains 0.73 dB, so that family is settled.)
 
@@ -29,7 +32,7 @@ size sits together (job 1748's designs are in outputs/baselines/55modes_5masks/ 
   dev_<config>_seed<k>.pt          trace and final metrics of each tuning design
   test_gd_seed<k>.pt               vanilla GD on a test problem, with its masks
   test_schedule-<knobs>_seed<k>.pt one ablation variant on a test problem, with its masks
-  test_tuned-ga-b<beta>_seed<k>.pt tuned GA at the beta that won on the development problems
+  test_tuned-ga-b<beta>_seed<k>.pt tuned GA at a constant beta: the sweep's winner, and the --curve-betas points
   tuning.png                       every tried configuration on the development problems
 
 Examples (from the project root):
@@ -86,6 +89,10 @@ def parse_args() -> argparse.Namespace:
                    help="a controller's recorded paths (schedules_job1355.json): runs the ablation variants")
     p.add_argument("--tune-beta", action="store_true",
                    help=f"also choose GA's beta over {BETAS} on the development problems, then test it")
+    p.add_argument("--curve-betas", type=float, nargs="+", default=[],
+                   help="also run GA at each of these constant betas on the test problems: points of tuned GA's "
+                        "crosstalk-against-light curve. Nothing is chosen among them, so no setting is picked on "
+                        "the test problems; the whole curve is the rival")
     p.add_argument("--n-modes", type=int, default=55)
     p.add_argument("--planes", type=int, default=5)
     p.add_argument("--n-px", type=int, default=700)
@@ -251,6 +258,8 @@ def main() -> None:
         if args["tune_beta"]:
             best = tuning.results[chosen["ga"]]["config"]
             jobs[f"tuned-ga-b{best.beta:g}"] = ("schedule", best)
+        for beta in args["curve_betas"]:
+            jobs.setdefault(f"tuned-ga-b{beta:g}", ("schedule", GASchedule(beta=beta)))
         for seed in args["test_seeds"]:
             test[seed] = {}
             for method, (kind, config) in jobs.items():
