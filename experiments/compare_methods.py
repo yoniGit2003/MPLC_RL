@@ -17,8 +17,9 @@ The verdict (the sorter plan in CLAUDE.md): **less crosstalk** at the same desig
 Crosstalk is what a sorter is for, so it alone decides; efficiency is reported beside it and flagged only
 when a lot of light was given away. For an RL run against one other method, on the common test problems:
   crosstalk   margin = ln(their crosstalk / RL's); better when the median is > 0 and the Wilcoxon
-              signed-rank p < 0.01 (Holm-corrected over the comparisons in the section). Shown as a gain
-              in dB (10 log10 of the ratio) and as "% less crosstalk".
+              signed-rank p < 0.01, Holm-corrected over that RL run's comparisons with the methods in
+              use (one question: is it better than all of them?). Shown as a gain in dB (10 log10 of the
+              ratio) and as "% less crosstalk".
   efficiency  margin = ln(RL's efficiency / theirs), shown as "% more light"; a small loss is no failure,
               and the log only warns when the median loss is worse than EFFICIENCY_FLAG (10%).
 RL is "better" than a method when it has clearly less crosstalk, and "better than all" when that holds
@@ -306,12 +307,30 @@ def judge(result: dict) -> dict:
 
 
 def verdicts(methods: list[Method], seeds: list[int]) -> list[dict]:
-    """Every RL run against every other method, with the crosstalk p-values Holm-corrected over them all."""
-    results = [comparison(m, o, seeds) for m in judged_methods(methods) for o in methods if o is not m]
-    for r, adjusted in zip(results, holm([r["crosstalk"]["p"] for r in results])):
-        r["crosstalk"]["holm_p"] = adjusted
-        judge(r)
+    """Every judged method (controller or ablation) against every other method.
+
+    The Holm correction is per question. "Is this controller better than all the methods in use?" is one
+    question, so its p-values are corrected together: one controller against each method in use. A
+    comparison with another controller or ablation is a question of its own (which of the two is better),
+    so its p stands uncorrected. Until 2026-12-03 every pair in the table was corrected together (~40),
+    and with 11 test problems, whose smallest possible p is 2 / 2**11 = 0.00098, nothing could pass.
+    """
+    in_use = methods_in_use(methods)
+    results = []
+    for m in judged_methods(methods):
+        family = [comparison(m, o, seeds) for o in in_use]
+        for r, adjusted in zip(family, holm([r["crosstalk"]["p"] for r in family])):
+            r["crosstalk"]["holm_p"], r["family"] = adjusted, len(family)
+        others = [comparison(m, o, seeds) for o in judged_methods(methods) if o is not m]
+        for r in others:
+            r["crosstalk"]["holm_p"], r["family"] = r["crosstalk"]["p"], 1
+        results += [judge(r) for r in family + others]
     return results
+
+
+def smallest_p(n_problems: int) -> float:
+    """The smallest two-sided Wilcoxon signed-rank p that `n_problems` can give (every problem on one side)."""
+    return 2.0 / 2 ** n_problems
 
 
 def against_others(results: list[dict], label: str, rl_labels: set[str]) -> list[dict]:
@@ -380,6 +399,12 @@ def verdict_lines(methods: list[Method], seeds: list[int], results: list[dict]) 
     lines = table(["method", "against", "less_crosstalk_db median [IQR]", "less_crosstalk_pct", "problems_less",
                    "crosstalk_wilcoxon_p", "crosstalk_holm_p", "more_efficiency_pct", "problems_more",
                    "efficiency_wilcoxon_p", "verdict"], rows) + [""]
+    lines += [f"crosstalk_holm_p: corrected over one method's comparisons with the methods in use "
+              f"({len(methods_in_use(methods))} here); against another controller it is the plain p. "
+              f"{len(seeds)} problems can give p = {smallest_p(len(seeds)):.3g} at best", ""]
+    if smallest_p(len(seeds)) * len(methods_in_use(methods)) >= SIGNIFICANCE:
+        lines += [f"WARNING: with {len(seeds)} problems and {len(methods_in_use(methods))} methods in use no result can reach "
+                  f"p < {SIGNIFICANCE} after the correction, however clear: more test problems are needed", ""]
     for m in judged_methods(methods):
         mine = against_others(results, m.label, rl_labels)
         lost = [r["against"] for r in mine if not r["better"]]
@@ -399,6 +424,7 @@ def verdict_lines(methods: list[Method], seeds: list[int], results: list[dict]) 
                   f"last {100 * fraction:.2f}%; smallest crosstalk gain {db_gain(hardest['crosstalk']['median']):+.3f} dB "
                   f"(against {hardest['against']}) "
                   + ("> that: the measuring cost cannot change the verdict" if hardest["crosstalk"]["median"] > gain
+                     else "is a loss, so the measuring cost changes nothing" if hardest["crosstalk"]["median"] <= 0
                      else "<= that: rerun the other methods with that extra budget before concluding")]
     return lines + [""]
 
@@ -417,7 +443,7 @@ def write_log(path: Path, methods: list[Method], seeds: list[int], problem_seed:
               "more_efficiency_pct: how much more light RL's design delivers than theirs (> 0 = RL has more)",
               "a row whose 'against' is another controller is shown for comparison only; it does not enter 'better than all'",
               f"verdict per pair: crosstalk alone decides - clearly less crosstalk (median > 0 and Holm-corrected "
-              f"p < {SIGNIFICANCE}). Efficiency is reported, and a median loss worse than {EFFICIENCY_FLAG:g}% is called out "
+              f"p < {SIGNIFICANCE}; the correction is over one method's comparisons with the methods in use). Efficiency is reported, and a median loss worse than {EFFICIENCY_FLAG:g}% is called out "
               "below the table; it is not a failure",
               "the other metrics (worst mode, fidelity, speed) are measured and shown but decide nothing",
               "margin over plain GA: log-ratio, > 0 = better; speed = average over all pauses of ln(C_GA / C) at "

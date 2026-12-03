@@ -1,0 +1,79 @@
+BASELINES LOG
+
+[run]
+started            2026-12-02 12:48:05
+finished           2026-12-02 14:31:40
+phase              finished
+git_commit         10fc4a8
+slurm_job_id       1778
+host               srvr-2.taueng.local
+device             NVIDIA GeForce RTX 2080 Ti
+torch              2.6.0+cu124
+N                  55
+M                  3
+ablation_variants  (none: no --schedules)
+
+[definitions]
+tuning rows: means over the development problems; the lowest crosstalk wins, per kind
+gd_lr<rate>: vanilla GD; ga_b<beta>: GA at that beta, the authors' settings otherwise
+schedule-<knobs>: the controller's recorded path for that problem, replaying only those knobs; a knob that is off stays at the authors' value all design long
+all crosstalk/efficiency numbers padded, in %; crosstalk_db = 10 log10 of the fraction
+
+[settings]
+data        data/Total_speckle_sorter_bases.mat
+out_root    outputs
+schedules   None
+tune_beta   False
+n_modes     55
+planes      3
+n_px        700
+iterations  1500
+chunk       25
+dev_seeds   1 2
+test_seeds  0 200 201 202 203 204 205 206 207 208 209
+single      True
+device      cuda
+
+[tuning]  on development problems 1 2, lowest crosstalk wins
+config     kind  crosstalk_pct  efficiency_pct  worst_crosstalk_pct  chosen
+gd_lr0.01    gd         10.875           6.721               49.453
+gd_lr0.03    gd          9.531           7.162               72.312
+gd_lr0.1     gd          8.177           7.350               58.970
+gd_lr0.3     gd          7.050           7.486               47.622      <-
+
+[test]  compare with plain GA, WFM and the RL runs: python -m experiments.compare_methods <rl run> <this folder>
+seed  method    config  crosstalk_pct  crosstalk_db  efficiency_pct  worst_crosstalk_pct  propagations
+0         gd  gd_lr0.3          6.187        -12.09           7.437               50.554         18001
+200       gd  gd_lr0.3          6.842        -11.65           7.496               36.761         18001
+201       gd  gd_lr0.3          8.043        -10.95           7.439               69.317         18001
+202       gd  gd_lr0.3          8.195        -10.86           7.448               67.065         18001
+203       gd  gd_lr0.3          6.342        -11.98           7.475               24.575         18001
+204       gd  gd_lr0.3          6.806        -11.67           7.418               33.659         18001
+205       gd  gd_lr0.3          7.496        -11.25           7.499               60.050         18001
+206       gd  gd_lr0.3          6.654        -11.77           7.491               41.855         18001
+207       gd  gd_lr0.3          6.087        -12.16           7.516               24.965         18001
+208       gd  gd_lr0.3          8.650        -10.63           7.400               63.556         18001
+209       gd  gd_lr0.3          6.850        -11.64           7.485               41.300         18001
+
+[files]
+dev_gd_lr0.01_seed1.pt
+dev_gd_lr0.01_seed2.pt
+dev_gd_lr0.03_seed1.pt
+dev_gd_lr0.03_seed2.pt
+dev_gd_lr0.1_seed1.pt
+dev_gd_lr0.1_seed2.pt
+dev_gd_lr0.3_seed1.pt
+dev_gd_lr0.3_seed2.pt
+settings.pt
+test_gd_seed0.pt
+test_gd_seed200.pt
+test_gd_seed201.pt
+test_gd_seed202.pt
+test_gd_seed203.pt
+test_gd_seed204.pt
+test_gd_seed205.pt
+test_gd_seed206.pt
+test_gd_seed207.pt
+test_gd_seed208.pt
+test_gd_seed209.pt
+tuning.png

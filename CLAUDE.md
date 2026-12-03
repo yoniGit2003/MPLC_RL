@@ -24,7 +24,7 @@ Last updated: 2026-12-03 (the sorter plan below is the plan we follow. **Job 135
 
 **The verdict ("better"), per pair of methods on the common test problems:**
 - **crosstalk margin** = ln(their crosstalk / RL's), reported in dB (`db_gain`) and as % less; **efficiency margin** = ln(RL's efficiency / theirs), reported as % more light. Both padded and final.
-- **Better = clearly less crosstalk:** median crosstalk margin > 0 and Wilcoxon signed-rank p < 0.01, Holm-corrected over the comparisons in that section. **Better than all** = that against every method in use (another controller is compared too, for transfer, but is not one of them). If the raw crosstalk p is between 0.001 and 0.01, that size alone goes to 30 test problems.
+- **Better = clearly less crosstalk:** median crosstalk margin > 0 and Wilcoxon signed-rank p < 0.01, Holm-corrected over one controller's comparisons with the methods in use (one question: is it better than all of them? Corrected 2026-12-03, see "The beta question"). **Better than all** = that against every method in use (another controller is compared too, for transfer, but is not one of them). If the raw crosstalk p is between 0.001 and 0.01, that size alone goes to 30 test problems.
 - **Efficiency is reported, not a condition.** A median loss worse than `EFFICIENCY_FLAG` (10%) is called out under the table, to be said in the write-up; it does not overturn a crosstalk win.
 - Measured and shown everywhere but deciding nothing: worst-mode crosstalk, fidelity, speed (cost to reach plain GA's final crosstalk), and all four margins over plain GA.
 - RL's measuring cost: RL measures the padded design after every chunk (~60 per design, `padded_evaluations`), not charged to its budget. Check: that cost as a fraction X of the budget (each measurement = (M+1) propagations on the padded grid), against how much plain GA gains in its last X of iterations. If RL's smallest crosstalk margin is larger, the verdict stands; otherwise the other methods are rerun with that extra budget.
@@ -138,12 +138,14 @@ only from 2 to 3.3 in 60 rounds and its validation crosstalk was still falling a
 a retrain from beta 2 would most likely end between plain GA and tuned GA for lack of rounds. Starting at tuned
 GA, "change nothing" equals the rival, and whatever is learned beyond it is the answer to question 2.
 
-**Two more findings of that review, both open:**
-- **The Holm rule cannot pass as coded.** With 11 test problems the smallest possible p is 0.00098 (11 of 11), and
-  `compare_methods.verdicts` corrects over every pair it prints (controllers and ablations against everything,
-  ~40), so even a perfect result gives 0.039 > 0.01. Proposed: correct only over one controller against the
-  methods in use (4-5 comparisons), and choose which controller to claim on the validation problems, not the test
-  problems. This changes the rule as written, so it waits for the user and the supervisor.
+**Two more findings of that review:**
+- **The Holm rule could not pass as coded; fixed 2026-12-03 (the user's decision).** With 11 test problems the
+  smallest possible p is 0.00098 (11 of 11), and `compare_methods.verdicts` corrected over every pair it printed
+  (controllers and ablations against everything, ~40), so even a perfect result gave 0.039 > 0.01. Now the
+  correction is per question: one controller against the methods in use (4 here, so 11 of 11 gives 0.0039); a
+  comparison with another controller or ablation is its own question and keeps its plain p. The log warns if the
+  problems are too few for the number of methods (more than 10 methods in use with 11 problems). Still to keep
+  in mind: when several controllers exist, choose the one to claim on the validation problems, not the test problems.
 - **All problems are alike**, so the controller has nothing to react to: its beta path is the same on all 11
   test problems (2.39 → 1.17 → 3.30) and replaying it gives the controller's result within ±0.02%. On this task
   "RL" is a search for one fixed schedule. It wins only if a beta that changes during the design beats the best
@@ -166,8 +168,10 @@ GA, "change nothing" equals the rival, and whatever is learned beyond it is the 
 1. Done 2026-12-03: code uploaded, the cluster's beta files renamed, job 1819 (the sweep redone, ~2-4 GPU h) and
    job 1821 (the retrain from tuned GA, ~4 days, starts only after 1819 succeeds) queued. When 1819 ends: check
    that its best beta is not 64 (the grid's top) and that 1821 started, download `outputs/baselines/55modes_5masks` and rerun
-   `compare_methods outputs/rl_crosstalk_55modes_5masks outputs/baselines/55modes_5masks` (the local
-   `outputs/comparison/55modes_5masks` still says "beta 8" for what was beta 5).
+   `compare_methods outputs/rl_crosstalk_55modes_5masks outputs/baselines/55modes_5masks` (the comparison in
+   `outputs/comparison/55modes_5masks` was redone on 2026-12-03 with the corrected labels and Holm rule, and is
+   in git now; the logs and figures of two-level output folders were ignored before, and the two large figures
+   `masks_compared.png` and `outputs_compared.png` stay local).
 2. When job 1721 finishes: download, `compare_methods` with 1355 and the baselines.
 3. When the retrain finishes: `compare_methods outputs/rl_crosstalk_55modes_5masks outputs/rl_crosstalk_55modes_5masks_beta-max64 outputs/rl_beat_ga_55modes_5masks outputs/baselines/55modes_5masks`: question 2, then the plan's decisions (which controller goes to 70 modes, the repeat with `--seed 1`).
 4. 70 modes: the chosen controller with `--init-policy ... --n-modes 70 --planes 5 --rounds 0` and a new training there; tuned GA's beta there too; then question 3 and `transfer.png`.
