@@ -2,7 +2,7 @@
 
 Research project (TAU, started Nov 2026). Repo: https://github.com/yoniGit2003/MPLC_RL
 Work happens on two PCs, with the folder in OneDrive. See "Working across two PCs" below.
-Last updated: 2026-12-03 (the sorter plan below is the plan we follow. **Job 1355: RL+GA is 0.73 dB below plain GA on 11/11 test problems, but tuned GA (a constant beta 5) is 0.50 dB below RL+GA on 11/11**, and the ablation shows the controller's gain was its beta path. A bug had capped every beta at 5; fixed. Queued: job 1819, the beta sweep above 5, and behind it job 1821, a retrain that starts from tuned GA with beta on a log2 scale up to 64; job 1721 still running. See "The beta question").
+Last updated: 2026-12-03 (the sorter plan below is the plan we follow. **Job 1355: RL+GA is 0.73 dB below plain GA on 11/11 test problems, but tuned GA (a constant beta 5) is 0.50 dB below RL+GA on 11/11**, and the ablation shows the controller's gain was its beta path. A bug had capped every beta at 5; fixed. **The sweep above 5 (job 1819, running) shows beta trades light for crosstalk with no best value, so "crosstalk alone decides" needs rethinking; the retrain (job 1821) is on hold until that is decided.** Job 1721 is in its test phase. See "The beta question").
 
 ## The research question (set by the user, 2026-11-26; final form 2026-11-29)
 - **The question:** when there are many more modes than masks (N >> M), can an RL controller that steers GA design better devices than the methods in use (WFM, vanilla GD, plain GA, tuned GA), at the same design cost?
@@ -116,6 +116,31 @@ Later tasks
 - Beta on the development problems 1 and 2 (crosstalk / efficiency): 1 → 2.777% / 13.19%, 2 → 2.053% / 12.91%,
   4 → 1.630% / 12.52%, 5 → 1.552% / 12.42%. Still falling at 5.
 
+**The sweep without the cap (job 1819, development problems 1 and 2, 2026-12-03 evening): beta buys crosstalk with light.**
+
+| beta | Crosstalk | vs plain GA | Efficiency | Light lost vs plain GA |
+|---|---|---|---|---|
+| 2 (authors) | 2.053% | | 12.91% | |
+| 5 | 1.552% | -1.21 dB | 12.42% | 3.8% |
+| 8 | 1.435% | -1.56 dB | 12.11% | 6.2% |
+| 16 | 1.336% | -1.87 dB | 11.69% | 9.4% |
+| 32 | 1.297% | -1.99 dB | 11.22% | 13.1% |
+| 64 | 1.262% | -2.11 dB | 10.38% | 19.6% |
+
+- Crosstalk keeps falling, ever more slowly, while the light lost keeps growing: there is no best beta, only a
+  **trade-off curve**. "Lowest crosstalk wins" therefore picks the top of any grid (64 here, and it would pick 128).
+- So **"crosstalk alone decides" does not work as a verdict on this task**: any method can lower crosstalk by
+  turning one dial and paying light. The supervisor's rule assumed the efficiency change would be tiny; here it is 20%.
+- **Job 1355's controller sits roughly on this curve** (1.735% at 12.67% efficiency; the curve gives about 1.76-1.79%
+  there, between beta 2 and 4). It behaved like a constant beta of about 3: it moved along the curve, not below it.
+- **Job 1821 was put on hold** (`scontrol hold 1821`, 2026-12-03 ~23:15; `scontrol release 1821` undoes it): it would
+  have started at beta 64, the controller's own limit, with a reward that only pays for crosstalk.
+- **Proposed, waiting for the user and the supervisor:** the rival is the curve. A controller is better if it has
+  less crosstalk at no less light than a point on tuned GA's curve. For the retrain: start at one point beta* of
+  the curve and reward the smaller of the crosstalk and efficiency margins over tuned GA at beta*
+  (`crosstalk_keep_efficiency` with tuned GA as the reference instead of plain GA). Which beta* (how much light may
+  be given up) is the supervisor's call; the rule's own 10% flag points at beta 16.
+
 **A bug, found 2026-12-03: the environment cut beta at 5 for fixed schedules too** (`BETA_RANGE`, meant only
 for the controller). So every design we called "beta 8, 16, 32" really ran at beta 5 (the recorded settings
 say 5.0 at every decision), including job 1748's leftovers in `superseded/`. Their being bit-identical was
@@ -191,7 +216,7 @@ GA, "change nothing" equals the rival, and whatever is learned beyond it is the 
 | 1774-1778 | Vanilla GD at 70x5, 78x5, 55x4, 28x5, 55x3 | srvr-2 | **done** 2026-12-03, downloaded to `outputs/baselines/<N>modes_<M>masks/` |
 | 1763, 1764-1768, 1771 | earlier submissions of the same baselines | | cancelled while pending and resubmitted as 1772-1778 |
 | 1819 | 55x5 beta sweep redone without the cap: beta 8, 16, 32, 64 on development problems 1, 2 (1, 2, 4, 5 reused), the winner on the 11 test problems; commit 8aa48c2 | any free GPU | **queued** 2026-12-03, 8 h limit; continues `outputs/baselines/55modes_5masks/` (the cluster's b8 files were renamed b5 first) |
-| 1821 | RL retrain, reward `crosstalk`, `--beta-start tuned` (starts at the sweep's best constant beta), beta on a log2 scale up to 64; commit f8807a1 | any free GPU | **queued** 2026-12-03 behind 1819 (`afterok:1819`; if 1819 fails it never starts and must be resubmitted), 6 d limit; folder `rl_crosstalk_55modes_5masks_beta-max64_beta-start<b>`. Replaces 1820 (the same from beta 2, cancelled while pending) |
+| 1821 | RL retrain, reward `crosstalk`, `--beta-start tuned` (starts at the sweep's best constant beta), beta on a log2 scale up to 64; commit f8807a1 | any free GPU | **on hold** since 2026-12-03 ~23:15 (the sweep chose beta 64, see "The beta question"; `scontrol release 1821` lets it go, but it should be replaced). Queued behind 1819 (`afterok:1819`), 6 d limit; folder `rl_crosstalk_55modes_5masks_beta-max64_beta-start<b>`. Replaces 1820 (the same from beta 2, cancelled while pending) |
 - Job 1355's results are in `outputs/rl_crosstalk_55modes_5masks/`; the local copy was verified file by file and the cluster copy deleted. Its results are in "What we know" above. During training, validation crosstalk fell 2.027% (round 5) to **1.762%** (round 50, the saved best policy). Resuming it with newer code works (missing settings default to the crosstalk reward) but repeats its plain-GA baseline (~25 min).
 - `~/mplc_rl` is the only folder on the cluster again (`~/mplc_rl_next`, the staging copy for job 1748, was removed on 2026-11-30 and its results folder moved into `~/mplc_rl/outputs/baselines/55modes_5masks`).
 - **The queue is busy (2026-11-30):** two other users hold srvr-2 and have 8 jobs waiting, one asking for 2 days; srvr-3 is still down and srvr-1 is ours until job 1721 ends. Our six jobs are short, so Slurm's backfill can slot them into gaps, but they may wait days. Cancelling a running job to replace it cost us srvr-2, which another user took within the hour: do not cancel a running job until its replacement is tested and ready.
