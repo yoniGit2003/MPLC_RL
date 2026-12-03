@@ -2,7 +2,7 @@
 
 Research project (TAU, started Nov 2026). Repo: https://github.com/yoniGit2003/MPLC_RL
 Work happens on two PCs, with the folder in OneDrive. See "Working across two PCs" below.
-Last updated: 2026-12-03 (the sorter plan below is the plan we follow. **Job 1355: RL+GA is 0.73 dB below plain GA on 11/11 test problems, but tuned GA (a constant beta 5) is 0.50 dB below RL+GA on 11/11**, and the ablation shows the controller's gain was its beta path. A bug had capped every beta at 5; fixed. Next: the beta sweep above 5 and a retrain with beta on a log2 scale up to 64, both awaiting approval; job 1721 still running. See "The beta question").
+Last updated: 2026-12-03 (the sorter plan below is the plan we follow. **Job 1355: RL+GA is 0.73 dB below plain GA on 11/11 test problems, but tuned GA (a constant beta 5) is 0.50 dB below RL+GA on 11/11**, and the ablation shows the controller's gain was its beta path. A bug had capped every beta at 5; fixed. Queued: job 1819, the beta sweep above 5, and job 1820, a retrain with beta on a log2 scale up to 64; job 1721 still running. See "The beta question").
 
 ## The research question (set by the user, 2026-11-26; final form 2026-11-29)
 - **The question:** when there are many more modes than masks (N >> M), can an RL controller that steers GA design better devices than the methods in use (WFM, vanilla GD, plain GA, tuned GA), at the same design cost?
@@ -79,7 +79,7 @@ Sorter, runs
 - [x] The other methods at 55x5 (jobs 1772, 1773) and vanilla GD at the other sizes (1774-1778), downloaded 2026-12-03
 - [x] Question 2 for job 1355: **no**, tuned GA (constant beta 5) beats it by 0.50 dB on 11/11
 - [x] Code: beta on a log2 scale with a limit of 64, the env's beta cap removed (2026-12-03, `rl.check_env` passes)
-- [ ] The beta sweep redone above 5 (beta 8-64), and the retrain with reward `crosstalk` (awaiting approval)
+- [ ] The beta sweep redone above 5 (job 1819) and the retrain with reward `crosstalk` (job 1820): both queued 2026-12-03
 - [ ] 70x5: the trained controller without retraining, plus that size's other methods (~1 GPU day)
 - [ ] 70x5: a controller trained there (~4 days), then question 3 and `transfer.png`
 - [ ] Robustness at the main size
@@ -143,10 +143,10 @@ controllers (1355, 1721) load and play exactly as before (linear beta, limit 5).
 **Vanilla GD's best learning rate is 0.3, the top of its grid**, at 55x5 and 70x5: to be fair it should get 1.0 too (open).
 
 **Next, in order** (the user approves every cluster run first):
-1. Submit, after approval: (a) the sweep redone, `baselines.py --tune-beta` at 55x5 (adds beta 8, 16, 32, 64 on the
-   development problems, ~1.5 GPU h, plus 11 test designs ~2 h if the winner is not 5). Before it, the cluster's
-   `outputs/baselines/55modes_5masks` must get the renamed files (delete the b8/b16/b32 ones, upload the b5 ones).
-   (b) the retrain, `train_rl_controller.py --reward crosstalk` (~4 days). The two are independent.
+1. Done 2026-12-03: code uploaded, the cluster's beta files renamed, job 1819 (the sweep redone, ~2-4 GPU h) and
+   job 1820 (the retrain, ~4 days) queued. When 1819 ends: download `outputs/baselines/55modes_5masks` and rerun
+   `compare_methods outputs/rl_crosstalk_55modes_5masks outputs/baselines/55modes_5masks` (the local
+   `outputs/comparison/55modes_5masks` still says "beta 8" for what was beta 5).
 2. When job 1721 finishes: download, `compare_methods` with 1355 and the baselines.
 3. When the retrain finishes: `compare_methods outputs/rl_crosstalk_55modes_5masks outputs/rl_crosstalk_55modes_5masks_beta-max64 outputs/rl_beat_ga_55modes_5masks outputs/baselines/55modes_5masks`: question 2, then the plan's decisions (which controller goes to 70 modes, the repeat with `--seed 1`).
 4. 70 modes: the chosen controller with `--init-policy ... --n-modes 70 --planes 5 --rounds 0` and a new training there; tuned GA's beta there too; then question 3 and `transfer.png`.
@@ -165,6 +165,8 @@ controllers (1355, 1721) load and play exactly as before (linear beta, limit 5).
 | 1773 | 55x5: vanilla GD finished and the four ablations of job 1355's path | srvr-2 | **done** 2026-12-03 (9:38), downloaded to `outputs/baselines/55modes_5masks/` |
 | 1774-1778 | Vanilla GD at 70x5, 78x5, 55x4, 28x5, 55x3 | srvr-2 | **done** 2026-12-03, downloaded to `outputs/baselines/<N>modes_<M>masks/` |
 | 1763, 1764-1768, 1771 | earlier submissions of the same baselines | | cancelled while pending and resubmitted as 1772-1778 |
+| 1819 | 55x5 beta sweep redone without the cap: beta 8, 16, 32, 64 on development problems 1, 2 (1, 2, 4, 5 reused), the winner on the 11 test problems; commit 8aa48c2 | any free GPU | **queued** 2026-12-03, 8 h limit; continues `outputs/baselines/55modes_5masks/` (the cluster's b8 files were renamed b5 first) |
+| 1820 | RL retrain, reward `crosstalk`, beta on a log2 scale up to 64; commit 8aa48c2 | any free GPU | **queued** 2026-12-03, 6 d limit; folder `rl_crosstalk_55modes_5masks_beta-max64` |
 - Job 1355's results are in `outputs/rl_crosstalk_55modes_5masks/`; the local copy was verified file by file and the cluster copy deleted. Its results are in "What we know" above. During training, validation crosstalk fell 2.027% (round 5) to **1.762%** (round 50, the saved best policy). Resuming it with newer code works (missing settings default to the crosstalk reward) but repeats its plain-GA baseline (~25 min).
 - `~/mplc_rl` is the only folder on the cluster again (`~/mplc_rl_next`, the staging copy for job 1748, was removed on 2026-11-30 and its results folder moved into `~/mplc_rl/outputs/baselines/55modes_5masks`).
 - **The queue is busy (2026-11-30):** two other users hold srvr-2 and have 8 jobs waiting, one asking for 2 days; srvr-3 is still down and srvr-1 is ours until job 1721 ends. Our six jobs are short, so Slurm's backfill can slot them into gaps, but they may wait days. Cancelling a running job to replace it cost us srvr-2, which another user took within the hour: do not cancel a running job until its replacement is tested and ready.
