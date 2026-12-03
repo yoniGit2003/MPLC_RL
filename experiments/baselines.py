@@ -7,8 +7,10 @@
                the work: the step-size shape, the beta ramp, or the two together.
   tuned GA     (--tune-beta) the authors' GA with beta chosen on the development problems. Beta is how
                hard the objective punishes light in the wrong channel; the authors use 2. This is the
-               simplest tuning anyone would do, and job 1748 suggested it matters a lot: at beta 8 the
-               crosstalk was below what the controller reached, whose own beta is capped at 5.
+               simplest tuning anyone would do, and it matters a lot: at a constant beta 5 the crosstalk
+               is below what job 1355's controller reached (whose own beta was capped at 5 too).
+               Until 2026-12-03 the environment also cut a schedule's beta at 5, so the designs then
+               called beta 8, 16 and 32 were all beta 5; they were renamed ga_b5 / tuned-ga-b5.
                (A fixed step-size *schedule* is not tuned any more: the best of seven decays gained
                0.01 dB where the controller gains 0.73 dB, so that family is settled.)
 
@@ -27,7 +29,7 @@ size sits together (job 1748's designs are in outputs/baselines/55modes_5masks/ 
   dev_<config>_seed<k>.pt          trace and final metrics of each tuning design
   test_gd_seed<k>.pt               vanilla GD on a test problem, with its masks
   test_schedule-<knobs>_seed<k>.pt one ablation variant on a test problem, with its masks
-  test_tuned-ga-b<beta>_seed<k>.pt tuned GA, from job 1748, before it was dropped
+  test_tuned-ga-b<beta>_seed<k>.pt tuned GA at the beta that won on the development problems
   tuning.png                       every tried configuration on the development problems
 
 Examples (from the project root):
@@ -57,7 +59,7 @@ from rl.env import GASchedule, RecordedSchedule
 
 RUN_NAME = "baselines"
 LEARNING_RATES = [0.01, 0.03, 0.1, 0.3]   # Adam, radians per step; 0.1 was the best of the first three
-BETAS = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0]  # --tune-beta; the authors use 2, and the controller is capped at 5
+BETAS = [1.0, 2.0, 4.0, 5.0, 8.0, 16.0, 32.0, 64.0]  # --tune-beta; the authors use 2; 5 was the old cap
 # Which knobs each ablation variant replays. "all" is the controller's whole path, so it shows how much
 # of the controller is the schedule alone; the others say which knob carried it.
 ABLATIONS = {"schedule-step": ("step",), "schedule-beta": ("beta",),

@@ -34,7 +34,7 @@ from mplc.sorter import SorterMetrics, SorterTask, evaluate_padded, load_speckle
 
 from .env import PERTURBATIONS, Action, EnvConfig, GASchedule, MPLCEnv, RecordedSchedule
 from .ga_comparison import GACurve
-from .ppo import ActorCritic, ObservationNorm, to_env_action
+from .ppo import ActorCritic, ObservationNorm
 
 KINDS = ("wfm", "gd", "plain", "schedule", "replay", "policy")
 
@@ -77,7 +77,7 @@ def play_episode(env: MPLCEnv, task: SorterTask, model: ActorCritic | None = Non
         if model is not None:
             obs = norm(raw)
             decision = model.act(obs, deterministic)
-            action = to_env_action(decision["continuous"], decision["weighting"], decision["intervention"])
+            action = model.to_action(decision["continuous"], decision["weighting"], decision["intervention"])
         elif schedule is not None:
             action = schedule.action(env)
         else:

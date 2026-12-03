@@ -2,7 +2,7 @@
 
 Research project (TAU, started Nov 2026). Repo: https://github.com/yoniGit2003/MPLC_RL
 Work happens on two PCs, with the folder in OneDrive. See "Working across two PCs" below.
-Last updated: 2026-11-30 (the sorter plan below is the plan we follow: less crosstalk, three questions, two core sizes; its code is ready. **Job 1355 finished: RL+GA is 0.73 dB (15.5%) below plain GA in crosstalk on 11/11 test problems, p = 0.00098, for 1.5% less light** — question 1 is answered for that controller. Job 1721 running, job 1748 (the other methods) queued).
+Last updated: 2026-12-03 (the sorter plan below is the plan we follow. **Job 1355: RL+GA is 0.73 dB below plain GA on 11/11 test problems, but tuned GA (a constant beta 5) is 0.50 dB below RL+GA on 11/11**, and the ablation shows the controller's gain was its beta path. A bug had capped every beta at 5; fixed. Next: the beta sweep above 5 and a retrain with beta on a log2 scale up to 64, both awaiting approval; job 1721 still running. See "The beta question").
 
 ## The research question (set by the user, 2026-11-26; final form 2026-11-29)
 - **The question:** when there are many more modes than masks (N >> M), can an RL controller that steers GA design better devices than the methods in use (WFM, vanilla GD, plain GA, tuned GA), at the same design cost?
@@ -76,8 +76,10 @@ Sorter, runs
 - [x] Hand-written controller (job 1350): worse than GA, dropped
 - [x] RL, reward `crosstalk` (job 1355): finished 2026-11-29, downloaded, analysed; beats plain GA and WFM on crosstalk on all 11 test problems
 - [ ] RL, reward `beat_ga` (job 1721): running on srvr-1 since 2026-11-29 23:43, ~4 days
-- [ ] The other methods (tuned GA's dial settings, vanilla GD) at 55x5 (job 1748, queued, no node pinned, ~15 GPU hours)
-- [ ] Question 2 at 55x5 (needs job 1748; question 1 is answered for job 1355's controller)
+- [x] The other methods at 55x5 (jobs 1772, 1773) and vanilla GD at the other sizes (1774-1778), downloaded 2026-12-03
+- [x] Question 2 for job 1355: **no**, tuned GA (constant beta 5) beats it by 0.50 dB on 11/11
+- [x] Code: beta on a log2 scale with a limit of 64, the env's beta cap removed (2026-12-03, `rl.check_env` passes)
+- [ ] The beta sweep redone above 5 (beta 8-64), and the retrain with reward `crosstalk` (awaiting approval)
 - [ ] 70x5: the trained controller without retraining, plus that size's other methods (~1 GPU day)
 - [ ] 70x5: a controller trained there (~4 days), then question 3 and `transfer.png`
 - [ ] Robustness at the main size
@@ -92,54 +94,77 @@ Later tasks
 - **Known (job 1355, 11 test problems, `outputs/rl_crosstalk_55modes_5masks/analysis.log`):** RL+GA reaches 1.735% crosstalk against plain GA's 2.051%, i.e. **0.73 dB / 15.5% less, better on 11 of 11 problems** (Wilcoxon p = 0.000977, Holm 0.00195), and 8.77 dB below WFM. It costs **1.5% less efficiency** (12.67% vs 12.87%), consistently but tiny. Worst-mode crosstalk 2.14% vs 2.55%, fidelity +0.2%. It reaches plain GA's final crosstalk at **70% of the design cost** on every problem. The measuring cost is 2.0% of the budget and plain GA gains 0.003 dB in its last 2.0%, so it cannot explain the win.
 - **How it does it (the behaviour section):** a **two-knob continuation schedule**, the same on all 11 problems. The step size rises from 1.08x to **2.1x at ~20% of the budget**, then falls to **0.21x** at the end; **beta moves the other way**, from 2.39 down to **1.17 at ~20%**, then up to **3.30** at the end (gamma wobbles +0.08 / -0.09 / +0.11 with it). That is "fidelity first, crosstalk suppression later", the continuation schedule `context/main.pdf` section 2.3 predicted. The per-mode focus is never used (-1 on all 660 decisions) and no kick, WFM sweep or revert is ever chosen at test time, though the sampled actions used all three throughout training: the policy learned that interventions do not help here, not that it never tried them.
 - **Reporting trap, found 2026-11-30:** the behaviour summary first printed only each knob's mean, and beta's mean is 2.005 - the authors' value - because its U-shape averages back to its start. A knob's mean hides any schedule, so the summary now prints start / lowest / highest / end with where in the budget each falls.
-- **What this means for job 1748:** tuned GA has a step-size schedule but a **constant beta**, so it structurally cannot copy the beta ramp. Its step-size grid was widened to step_end 0.15 and 0.1 to bracket 0.21x; whether the tuned-GA family should also get a beta ramp, to stay a fair competitor, is open.
-- Not known: (1) whether a tuned GA matches that gain with a fixed schedule (job 1748); (2) whether job 1721, whose reward also chases the worst mode and speed, does better or worse on crosstalk; (3) whether the gain carries to 70 modes without retraining; (4) how much efficiency can improve at all (GA ~12.9%, WFM ~14.4%; with few masks there may be a physical limit).
+- **Corrected 2026-12-03 by the ablation:** the step-size path does nothing on its own (2.051%, = plain GA); the gain was the beta path, and a constant beta 5 does better still. See "The beta question".
+- Not known: (1) what beta above 5 does (the sweep was capped at 5 by a bug); (2) whether a controller that can reach high beta beats tuned GA (the retrain); (3) whether job 1721 does better or worse on crosstalk; (4) whether a gain carries to 70 modes without retraining; (5) how much efficiency can improve at all (GA ~12.9%, WFM ~14.4%).
 
-## The beta question and what follows from it (2026-11-30)
-Job 1748's leftovers showed that **plain GA at beta 8 reaches 1.539% crosstalk against the controller's 1.730%**
-(6 test problems, every one of them), for about 2% less light. Two things were wrong with us:
-- **We capped the controller's beta at 5** (`BETA_RANGE` in `rl/env.py`), a bound guessed when the environment
-  was built and never tested. The controller ended every design pressed against it at 3.3, which we read as
-  "it learned a beta ramp" instead of "it wants to go further than we allow".
-- **Those beta values were run straight on the test problems**, so picking the best of them would be choosing a
-  setting on the test set. The designs are kept in `outputs/baselines/55modes_5masks/superseded/`.
+## The beta question (raised 2026-11-30, answered in part 2026-12-03)
+**What jobs 1772 and 1773 found at 55x5** (11 test problems, medians, `outputs/comparison/55modes_5masks/analysis.log`):
 
-**GA's update uses sign(gradient), so beta saturates:** once the crosstalk term dominates the sign, raising beta
-further changes nothing at all. In the tiny check, beta 8, 16 and 32 gave bit-identical designs. So "the best
-constant beta" is a real, finite thing, and the controller only needs a range that reaches it.
+| Method | Crosstalk | dB | Efficiency |
+|---|---|---|---|
+| WFM | 13.161% | -8.81 | 14.44% |
+| Vanilla GD (lr 0.3) | 2.392% | -16.21 | |
+| Plain GA | 2.051% | -16.88 | 12.87% |
+| RL+GA, job 1355 | 1.735% | -17.61 | 12.67% |
+| **Tuned GA, constant beta 5** | **1.547%** | **-18.10** | 12.39% |
 
-**Job 1772 (`baselines.py --tune-beta`) answers it:** GA at beta in {1, 2, 4, 8, 16, 32} on development
-problems 1 and 2, then the winner on the 11 test problems. ~5 GPU hours.
+- **Tuned GA beats job 1355's controller** by 0.50 dB (12.1% less crosstalk) on 11 of 11 problems
+  (p = 0.000977, Holm 0.039), for 2% less light. It reaches plain GA's final crosstalk at 8% of the budget.
+- **The ablation says the controller's gain was its beta path, not its step size:** replaying only its step
+  path gives 2.051% (= plain GA, nothing); only its beta path 1.787%; beta + gamma 1.749%; everything 1.742%.
+  So the "continuation schedule" story above is wrong about the step size, and a constant beta 5 beats the path.
+- Beta on the development problems 1 and 2 (crosstalk / efficiency): 1 → 2.777% / 13.19%, 2 → 2.053% / 12.91%,
+  4 → 1.630% / 12.52%, 5 → 1.552% / 12.42%. Still falling at 5.
 
-| Job 1772 says | What we do |
+**A bug, found 2026-12-03: the environment cut beta at 5 for fixed schedules too** (`BETA_RANGE`, meant only
+for the controller). So every design we called "beta 8, 16, 32" really ran at beta 5 (the recorded settings
+say 5.0 at every decision), including job 1748's leftovers in `superseded/`. Their being bit-identical was
+the cap, **not** "beta saturates" as we wrote on 2026-11-30. The files were renamed to what they are
+(`dev_ga_b5_*`, `test_tuned-ga-b5_*`), the b16/b32 copies moved to `superseded/`. Fixed: the environment no
+longer caps beta; the controller's limit belongs to the controller (`rl/ppo.py BETA_MAX`). What beta above 5
+does is **not known yet**.
+
+What it means: tuned GA and the controller had the same limit, and the controller did not use it (it ended its
+designs at 3.3, never at 5). It chose beta itself with a spread of 0.3 around 2, so beta 5 was 10 spreads away.
+
+**Decided by the user, 2026-12-03: retrain with reward `crosstalk`** (crosstalk decides; keep it simple).
+Code ready and tested on the CPU: beta is chosen on a log2 scale like the step size (start at the authors' 2,
+one unit doubles it), limit 64; the run goes to `outputs/rl_crosstalk_55modes_5masks_beta-max64/`. Old
+controllers (1355, 1721) load and play exactly as before (linear beta, limit 5).
+
+| What comes out | What we do |
 |---|---|
-| best beta <= 5 | the cap never bound; the controller had a fair chance. Compare it with tuned GA over the 11 problems and carry on to 70 modes |
-| best beta is 8 or 16 | the controller was handicapped. Retrain with `BETA_RANGE` raised just past where beta saturates, and decide what to do with job 1721 (below) |
-| every beta >= 8 identical | saturation found: the best constant beta is that point. The controller's range only needs to reach it |
-| tuned GA still wins after a fair retrain | that is the result: on this task tuning one constant beats a learned controller. The ablation (job 1773) says why. Tasks 2 and 3 still go ahead |
+| the redone sweep's best beta is 5 | tuned GA at 1.547% is the bar for the retrained controller |
+| its best beta is above 5 | that is the new bar; the retrain's limit 64 reaches it |
+| the retrained controller beats tuned GA | question 2 is answered yes; it goes to 70 modes |
+| it does not | that is the result: here tuning one constant beats a learned controller, and the ablation says why. Tasks 2 and 3 still go ahead |
 
-**Job 1721 (running, the same cap):** if the cap bound, its result cannot settle anything either.
-**Decided by the user, 2026-11-30: leave it running and decide once job 1772 has answered.** Cancelling job
-1748 early cost us srvr-2 for a day, and job 1772 will have answered long before 1721 ends on 2026-12-03.
+**Job 1721** (`beat_ga`, the old limit 5) is analysed when it ends, against the corrected tuned GA.
+**Vanilla GD's best learning rate is 0.3, the top of its grid**, at 55x5 and 70x5: to be fair it should get 1.0 too (open).
 
-**Next, in order** (the user approves every cluster run first; estimates on one GPU):
-1. Done 2026-11-30: job 1355 downloaded, analysed, the cluster copy deleted; the new code uploaded to `~/mplc_rl`; job 1748 queued.
-2. When job 1748 finishes (~15 GPU hours once a GPU frees): download it, then `python -m experiments.compare_methods outputs/<1355> outputs/<1748>`: **question 2** — does a tuned GA's fixed step-size schedule match job 1355's learned one? This is the decisive test, because job 1355's whole gain is a step-size schedule.
-3. When job 1721 finishes: `python -m experiments.compare_methods outputs/<1355> outputs/<1721> outputs/<1748>`: both controllers against every method, then the plan's decisions (which controller goes to 70 modes, the repeat run with `--seed 1` if only one won).
-4. 70 modes: `train_rl_controller.py --init-policy outputs/<run>/policy_best.pt --n-modes 70 --planes 5 --rounds 0` (its vanilla GD is job 1764) and a new training `train_rl_controller.py --n-modes 70 --planes 5`; then `compare_methods` on all three folders: question 3 and `transfer.png`.
-5. Robustness at the main size (`--robustness 11`). If the optional sizes ran: `python -m experiments.compare_methods --sizes outputs/<comparison 1> ...` for `gain_vs_size.png`.
+**Next, in order** (the user approves every cluster run first):
+1. Submit, after approval: (a) the sweep redone, `baselines.py --tune-beta` at 55x5 (adds beta 8, 16, 32, 64 on the
+   development problems, ~1.5 GPU h, plus 11 test designs ~2 h if the winner is not 5). Before it, the cluster's
+   `outputs/baselines/55modes_5masks` must get the renamed files (delete the b8/b16/b32 ones, upload the b5 ones).
+   (b) the retrain, `train_rl_controller.py --reward crosstalk` (~4 days). The two are independent.
+2. When job 1721 finishes: download, `compare_methods` with 1355 and the baselines.
+3. When the retrain finishes: `compare_methods outputs/rl_crosstalk_55modes_5masks outputs/rl_crosstalk_55modes_5masks_beta-max64 outputs/rl_beat_ga_55modes_5masks outputs/baselines/55modes_5masks`: question 2, then the plan's decisions (which controller goes to 70 modes, the repeat with `--seed 1`).
+4. 70 modes: the chosen controller with `--init-policy ... --n-modes 70 --planes 5 --rounds 0` and a new training there; tuned GA's beta there too; then question 3 and `transfer.png`.
+5. Robustness at the main size (`--robustness 11`); `gain_vs_size.png` if the optional sizes ran.
 6. Then the circuit, then the Zernike sorter.
 
 ### The runs
-| Job | What | Where | State (2026-11-29) |
+| Job | What | Where | State (2026-12-03) |
 |---|---|---|---|
 | 289 | Stage A: WFM and GA over N in {3..55}, M in {3,5} | srvr | done, `outputs/wfm_vs_ga_sorter/` |
 | 299 | Stage A: GA on 11 problems (original + 10 mixed), N=55, M=5 | srvr-2 | done, `outputs/ga_instance_variation/` |
 | 1355 | RL, reward `crosstalk`, 60 rounds x 8 episodes, commit 4a8e96c | srvr-1 | **done** 2026-11-29 23:43 (4 d 2:49), downloaded and analysed, `outputs/rl_crosstalk_55modes_5masks/` |
 | 1721 | RL, reward `beat_ga`, one GPU, commit ca44a06 | srvr-1 | **running** since 2026-11-29 23:43; ~4 days (time limit 6 days) |
 | 1748 | Tuned GA's step-size grid, beta dials and vanilla GD at 55x5, commit 0c559d7 | srvr-2 | **cancelled** after 11:26 running, replaced by the ablation plan; its finished designs are in `outputs/baselines/55modes_5masks/` and job 1763 continues there. Its tuning table is the result that killed tuned GA (above) |
-| 1771 | 55x5: finishes vanilla GD and runs the four ablations of job 1355's path, commit f0980d3 | any free GPU | **queued** 2026-11-30 12:30, continues `outputs/baselines/55modes_5masks/` (job 1763 was the same run, cancelled while pending because the restructure removed the `--resume` its command line used) |
-| 1764-1768 | Vanilla GD at 70x5, 78x5, 55x4, 28x5, 55x3 | any free GPU | **queued** 2026-11-30 11:45; 1.5-5.5 GPU hours each. Their command lines survived the restructure, so they kept their place in the queue |
+| 1772 | 55x5 beta sweep (`--tune-beta`) | srvr-2 | **done** 2026-12-03 (8:03), downloaded. "Chose beta 8", which really ran at 5 (the cap bug above); its tuning table in run.log was overwritten by 1773, the `dev_ga_b*` files hold it |
+| 1773 | 55x5: vanilla GD finished and the four ablations of job 1355's path | srvr-2 | **done** 2026-12-03 (9:38), downloaded to `outputs/baselines/55modes_5masks/` |
+| 1774-1778 | Vanilla GD at 70x5, 78x5, 55x4, 28x5, 55x3 | srvr-2 | **done** 2026-12-03, downloaded to `outputs/baselines/<N>modes_<M>masks/` |
+| 1763, 1764-1768, 1771 | earlier submissions of the same baselines | | cancelled while pending and resubmitted as 1772-1778 |
 - Job 1355's results are in `outputs/rl_crosstalk_55modes_5masks/`; the local copy was verified file by file and the cluster copy deleted. Its results are in "What we know" above. During training, validation crosstalk fell 2.027% (round 5) to **1.762%** (round 50, the saved best policy). Resuming it with newer code works (missing settings default to the crosstalk reward) but repeats its plain-GA baseline (~25 min).
 - `~/mplc_rl` is the only folder on the cluster again (`~/mplc_rl_next`, the staging copy for job 1748, was removed on 2026-11-30 and its results folder moved into `~/mplc_rl/outputs/baselines/55modes_5masks`).
 - **The queue is busy (2026-11-30):** two other users hold srvr-2 and have 8 jobs waiting, one asking for 2 days; srvr-3 is still down and srvr-1 is ours until job 1721 ends. Our six jobs are short, so Slurm's backfill can slot them into gaps, but they may wait days. Cancelling a running job to replace it cost us srvr-2, which another user took within the hour: do not cancel a running job until its replacement is tested and ready.
@@ -217,7 +242,7 @@ Two packages, physics and RL kept apart; experiments in `experiments/` (run as m
 - `rl/` (RL layer, and the playing of every design method):
   - `ga_comparison.py`: the yardstick: `GACurve`, `MarginTracker`, `margins`, `score`; for finished designs `margins_against`, `margin_statistics` / `summary_table` (Wilcoxon), `holm`, `verdict`, `complete_trace` (reads runs from before 2026-11-26).
   - `env.py`: `MPLCEnv` (reset(task) / step(Action)), `Action` (defaults = change nothing), `GASchedule` (fixed knob schedule = tuned GA; defaults = the authors' GA), `EnvConfig` (K=25, budget = plain GA's cost for 1500 iterations, reward), `REWARD_METRICS` (which margins over plain GA each reward's score is the smallest of: `crosstalk` none, `crosstalk_keep_efficiency` two, `beat_ga` all four), `observation_names(reward)` (24 numbers + one per margin). `env.ga_curve` must be set for the rewards that use margins.
-  - `ppo.py`: `ActorCritic`, `ObservationNorm`, `to_env_action`, `training_batch` (GAE), `ppo_update`.
+  - `ppo.py`: `ActorCritic` (its `to_action` turns the network's numbers into an `Action`; beta on a log2 scale up to `beta_max`, or linear up to 5 for controllers before 2026-12-03), `ObservationNorm`, `training_batch` (GAE), `ppo_update`.
   - `designs.py`: one design by any method, recorded the same way: `play_episode` (GA: plain, a `GASchedule`, or the controller), `DesignPlayer` (jobs of kind wfm / gd / plain / schedule / policy on one device), `design_job`. A record holds the trace (crosstalk, efficiency, worst mode and fidelity at every pause, against design cost), the final metrics per mode, the settings chosen, the interventions, `padded_evaluations` (the measuring cost) and optionally the masks.
   - `check_env.py`: acceptance check, `python -m rl.check_env` (tiny, CPU, ~3 min, PASS/FAIL): env = authors' GA, schedule = authors' GA, every action, every reward adding up to what it optimises, what a trace records, GD's cost and progress.
 - `experiments/` (each run writes one folder under `outputs/`, **named for what the run is, never for when it happened**: `rl_crosstalk_55modes_5masks/`, `baselines/55modes_5masks/`, `comparison/55modes_5masks/`. The date, the host and the Slurm job id live in that folder's `run.log`. Running the same thing again lands in the same folder and continues it, because every script skips the work whose file is already there. Each folder holds a fixed-structure `run.log` (every number; nothing printed), `.pt` records (plain dicts, `torch.load(weights_only=True)`) and figures; only `run.log`, `analysis.log` and the figures go into git):

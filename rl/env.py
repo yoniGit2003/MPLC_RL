@@ -59,10 +59,11 @@ REWARDS = tuple(REWARD_METRICS)
 PERTURBATIONS = ("none", "kick", "wfm_sweep", "revert_to_best")
 KNOBS = ("step", "beta", "gamma")   # what a RecordedSchedule can replay
 
-# Allowed ranges; values outside are clipped.
+# Allowed ranges; values outside are clipped. Beta has no upper limit here: a fixed schedule (tuned GA)
+# may use any beta, and the controller's own limit is part of the controller (rl/ppo.py, beta_max).
+# Until 2026-12-03 the environment cut beta at 5, which silently turned tuned GA's beta 8, 16 and 32 into 5.
 STEP_CHANGE_RANGE = (0.5, 2.0)     # per decision, as in the plan
 STEP_SCALE_RANGE = (1 / 32, 32.0)  # the step size after all changes, relative to the authors'
-BETA_RANGE = (0.0, 5.0)
 GAMMA_RANGE = (-1.0, 1.0)
 FOCUS_RANGE = (0.0, 3.0)           # as in the plan
 
@@ -246,7 +247,7 @@ class MPLCEnv:
     def _apply(self, action: Action) -> None:
         s = self.ga.settings
         s.step_scale = _clip(s.step_scale * _clip(action.step_change, STEP_CHANGE_RANGE), STEP_SCALE_RANGE)
-        s.beta = _clip(action.beta, BETA_RANGE)
+        s.beta = max(action.beta, 0.0)
         s.gamma = _clip(action.gamma, GAMMA_RANGE)
         s.focus = None if action.focus is None else _clip(action.focus, FOCUS_RANGE)
 

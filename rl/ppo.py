@@ -13,10 +13,15 @@ Training repeats rounds of:
      the old policy stays valid for the update.
 
 The action has five parts (see rl/env.py):
-  continuous (Gaussian):  log2 of the step change, beta, gamma, focus strength
+  continuous (Gaussian):  log2 of the step change, log2 of beta, gamma, focus strength
   discrete:               mode weighting (the authors' rule or focus), intervention (none, kick, WFM sweep, revert)
 The network starts at "change nothing" (= plain GA) with a little randomness around it, so
 learning starts from the authors' algorithm and explores near it.
+
+Beta, the crosstalk penalty, is chosen on a log2 scale since 2026-12-03, like the step size: one unit
+doubles it, so going from 2 to 32 is as easy as from 2 to 0.125, and the controller's upper limit
+(`beta_max`) belongs to the controller. Controllers trained before (jobs 1355 and 1721) chose beta
+itself, capped at 5; `ActorCritic(..., log2_beta=False, beta_max=5)` is exactly them.
 """
 from __future__ import annotations
 
@@ -33,10 +38,12 @@ from .env import PERTURBATIONS, Action
 # Continuous action parts: (name, "change nothing" value, starting spread of the exploration).
 CONTINUOUS = [
     ("log2_step_change", 0.0, 0.15),   # 0 keeps the step; +1 doubles it, -1 halves it
-    ("beta", 2.0, 0.3),                # the authors' crosstalk penalty
+    ("log2_beta", 1.0, 0.3),           # beta = 2 ** this; 1 = the authors' 2 (a spread of 0.3 is x1.23)
     ("gamma", 0.0, 0.05),              # the authors' background weight
     ("focus_strength", 1.0, 0.5),      # used only when the mode weighting is "focus"
 ]
+LINEAR_BETA = ("beta", 2.0, 0.3)       # how controllers trained before 2026-12-03 chose beta
+BETA_MAX = 64.0                        # the controller's highest beta; jobs 1355 and 1721 had 5
 WEIGHTINGS = ("authors", "focus")
 # Starting log-odds of the discrete parts: changing nothing is much more likely than the rest.
 WEIGHTING_BIAS = (2.0, 0.0)                 # P(authors' rule) = 0.88
@@ -60,18 +67,21 @@ class PPOConfig:
 
 
 class ActorCritic(nn.Module):
-    def __init__(self, n_observations: int, hidden: int):
+    def __init__(self, n_observations: int, hidden: int, beta_max: float = BETA_MAX, log2_beta: bool = True):
         super().__init__()
+        self.beta_max, self.log2_beta = beta_max, log2_beta
+        parts = CONTINUOUS if log2_beta else [LINEAR_BETA if name == "log2_beta" else (name, value, spread)
+                                              for name, value, spread in CONTINUOUS]
         self.actor = nn.Sequential(nn.Linear(n_observations, hidden), nn.Tanh(), nn.Linear(hidden, hidden), nn.Tanh())
-        self.mean = nn.Linear(hidden, len(CONTINUOUS))
-        self.log_std = nn.Parameter(torch.tensor([math.log(spread) for _, _, spread in CONTINUOUS]))
+        self.mean = nn.Linear(hidden, len(parts))
+        self.log_std = nn.Parameter(torch.tensor([math.log(spread) for _, _, spread in parts]))
         self.weighting = nn.Linear(hidden, len(WEIGHTINGS))
         self.intervention = nn.Linear(hidden, len(PERTURBATIONS))
         self.critic = nn.Sequential(nn.Linear(n_observations, hidden), nn.Tanh(), nn.Linear(hidden, hidden), nn.Tanh(),
                                     nn.Linear(hidden, 1))
 
         # Start at "change nothing": tiny weights, so every head outputs about its bias.
-        starts = [(self.mean, [value for _, value, _ in CONTINUOUS]), (self.weighting, WEIGHTING_BIAS),
+        starts = [(self.mean, [value for _, value, _ in parts]), (self.weighting, WEIGHTING_BIAS),
                   (self.intervention, INTERVENTION_BIAS)]
         for head, bias in starts:
             nn.init.normal_(head.weight, std=0.01)
@@ -103,13 +113,18 @@ class ActorCritic(nn.Module):
         log_prob = cont.log_prob(c).sum() + weight.log_prob(w) + inter.log_prob(i)
         return {"continuous": c, "weighting": w, "intervention": i, "log_prob": log_prob, "value": self.value(x)}
 
+    def to_action(self, continuous: torch.Tensor, weighting: torch.Tensor, intervention: torch.Tensor) -> Action:
+        """The network's numbers as an environment Action. Beta is held within [0, beta_max] here; the
+        environment clips the other parts to their allowed ranges."""
+        log2_step, beta, gamma, focus = continuous.tolist()
+        beta = 2.0 ** beta if self.log2_beta else beta
+        return Action(step_change=2.0 ** log2_step, beta=min(max(beta, 0.0), self.beta_max), gamma=gamma,
+                      focus=None if WEIGHTINGS[int(weighting)] == "authors" else focus,
+                      perturbation=PERTURBATIONS[int(intervention)])
 
-def to_env_action(continuous: torch.Tensor, weighting: torch.Tensor, intervention: torch.Tensor) -> Action:
-    """The network's numbers as an environment Action (the environment clips them to the allowed ranges)."""
-    log2_step, beta, gamma, focus = continuous.tolist()
-    return Action(step_change=2.0 ** log2_step, beta=beta, gamma=gamma,
-                  focus=None if WEIGHTINGS[int(weighting)] == "authors" else focus,
-                  perturbation=PERTURBATIONS[int(intervention)])
+    def beta_settings(self) -> dict:
+        """How this controller chooses beta; saved with it, so it is rebuilt the same way."""
+        return {"beta_max": self.beta_max, "log2_beta": self.log2_beta}
 
 
 class ObservationNorm:

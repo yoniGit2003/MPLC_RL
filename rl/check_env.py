@@ -3,7 +3,8 @@
   1. An episode where the controller changes nothing gives exactly the authors' GA:
      the same masks, the same trace and the same design cost.
   2. A GA schedule with the authors' values (the tuned-GA baseline's starting point) is that same GA.
-  3. Every kind of action runs and gives a finite observation.
+  3. Every kind of action runs and gives a finite observation; beta reaches GA as asked, within the
+     controller's own limit.
   4. Every reward adds up over an episode to what it optimises, and each trace records every metric.
   5. Vanilla GD costs 2 x planes propagations per iteration and lowers the crosstalk.
 
@@ -23,6 +24,7 @@ from mplc.sorter import DATA_PATH, evaluate_padded, load_speckle_sorter, make_in
 from rl.designs import play_episode
 from rl.env import PERTURBATIONS, REWARD_METRICS, Action, EnvConfig, GASchedule, MPLCEnv
 from rl.ga_comparison import GACurve, margins, score
+from rl.ppo import ActorCritic
 
 # A tiny problem: 6 modes on the stored 400 px bases, 3 planes. The chunks (25) do not line up
 # with GA's evaluations (every 10) or with the episode length (60), on purpose.
@@ -74,6 +76,19 @@ def main() -> None:
         observation, reward, _, _ = env.step(action)
         results.append(report(f"action {action} gives a finite observation and reward",
                               bool(np.isfinite(observation).all()) and np.isfinite(reward)))
+
+    # 3b. Beta: the environment passes any beta >= 0 to GA (until 2026-12-03 it cut it at 5, which turned
+    #     tuned GA's beta 8 into 5); the controller's own limit is applied by the controller.
+    env.reset(task)
+    env.step(Action(beta=32.0))
+    results.append(report("a schedule's beta 32 reaches GA unchanged", env.ga.settings.beta == 32.0))
+    numbers = (torch.tensor([0.0, 3.0, 0.0, 1.0]), torch.tensor(0), torch.tensor(0))   # second number: log2 beta, or beta
+    new, old = ActorCritic(4, 8), ActorCritic(4, 8, beta_max=5.0, log2_beta=False)
+    results.append(report("a new controller's 3 means beta 2**3 = 8; an old one's 3 means beta 3; 7 is cut to 5",
+                          new.to_action(*numbers).beta == 8.0 and old.to_action(*numbers).beta == 3.0
+                          and old.to_action(torch.tensor([0.0, 7.0, 0.0, 1.0]), *numbers[1:]).beta == 5.0))
+    starts = new.to_action(new.act(np.zeros(4, dtype=np.float32), deterministic=True)["continuous"], *numbers[1:]).beta
+    results.append(report(f"an untrained controller starts at the authors' beta 2 ({starts:.3f})", abs(starts - 2.0) < 0.1))
 
     # 4. The rewards: each episode's rewards add up to the quantity that reward optimises, and the
     #    trace records every metric at every pause.

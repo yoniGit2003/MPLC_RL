@@ -28,9 +28,13 @@ networks on the CPU.
 Starting from a trained controller (--init-policy outputs/<run>/policy_best.pt), e.g. at another size:
   --rounds 0   no training: the trained controller as it is, on new problems (zero-shot transfer)
   --rounds N   N rounds of training first (fine-tuning)
-The reward and the observation scaling come from the saved controller.
+The reward, the observation scaling and how beta is chosen come from the saved controller.
 
-A run is named for what it is, outputs/rl_<reward>_<N>modes_<M>masks[_no_retraining|_fine_tuned][_seed<k>]/,
+Beta (--beta-max): since 2026-12-03 the controller chooses beta on a log2 scale, up to 64 by default.
+Before, it chose beta itself, capped at 5 (jobs 1355 and 1721); their folders have no _beta-max suffix,
+and `--beta-max 5` continues them.
+
+A run is named for what it is, outputs/rl_<reward>_<N>modes_<M>masks[_beta-max<b>][_no_retraining|_fine_tuned][_seed<k>]/,
 and running the same command again continues it: the checkpoint is picked up, finished test designs are
 kept, and `--rounds 100` or more `--test-seeds` simply carry on from where the run stopped.
 
@@ -40,7 +44,7 @@ planes); the controller's interventions are paid from it. WFM runs 1000 iteratio
 Problem seeds (make_instance), kept apart so that no decision is taken on test problems:
   1-10 development (Stage A, tuned GA), 100+ validation, 0 and 200+ test, 10000+ training.
 
-Everything goes into one folder, outputs/rl_<reward>_<N>modes_<M>masks[...]/:
+Everything goes into one folder, outputs/rl_<reward>_<N>modes_<M>masks[...]/ (e.g. rl_crosstalk_55modes_5masks_beta-max64):
   run.log                    every number (fixed structure, rewritten after every round and after the test)
   checkpoint.pt              all that is needed to resume: networks, optimiser, observation scaling, history
   policy_best.pt             the trained controller: network weights + observation scaling + its round
@@ -78,9 +82,12 @@ from mplc.sorter import DATA_PATH
 from rl.designs import DesignPlayer, design_job
 from rl.env import PERTURBATIONS, REWARD_METRICS, REWARDS, EnvConfig, observation_names
 from rl.ga_comparison import METRICS, GACurve, margins, margins_against, score, summary_table, verdict
-from rl.ppo import ActorCritic, ObservationNorm, PPOConfig, ppo_update, training_batch
+from rl.ppo import BETA_MAX, ActorCritic, ObservationNorm, PPOConfig, ppo_update, training_batch
 
 RUN_NAME = "rl"   # the folder is rl_<reward>_<N>modes_<M>masks; the script keeps its descriptive name
+# What runs and controllers from older code did not save: job 1355 trained on crosstalk before --reward
+# existed, and every controller before 2026-12-03 chose beta itself (not its log2), capped at 5.
+OLD_POLICY_DEFAULTS = {"reward": "crosstalk", "beta_max": 5.0, "log2_beta": False}
 TRAIN_SEED_START = 10_000
 DEFAULT_TEST_SEEDS = [0] + list(range(200, 210))
 METHODS = ["wfm", "ga", "rl"]
@@ -122,6 +129,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--out-root", type=Path, default=Path("outputs"))
     p.add_argument("--init-policy", type=Path, default=None,
                    help="start from this trained controller (a policy_best.pt); its reward replaces --reward")
+    p.add_argument("--beta-max", type=float, default=BETA_MAX,
+                   help="the controller's highest beta (chosen on a log2 scale); runs before 2026-12-03 had 5 "
+                        "and keep it when continued; a value other than the default is part of the folder name")
     p.add_argument("--n-modes", type=int, default=55)
     p.add_argument("--planes", type=int, default=5)
     p.add_argument("--n-px", type=int, default=700)
@@ -290,21 +300,23 @@ def plot_training(state: dict, path: Path) -> None:
 
 def load_policy(path: Path, hidden: int) -> tuple[ActorCritic, ObservationNorm, dict]:
     """A saved controller (policy_best.pt): the network, its observation scaling, and what else was saved."""
-    saved = torch.load(path, weights_only=True)
-    reward = saved.get("reward", "crosstalk")   # job 1355's file has no reward: it trained on crosstalk
+    saved = {**OLD_POLICY_DEFAULTS, **torch.load(path, weights_only=True)}
+    reward = saved["reward"]
     n_obs = len(observation_names(reward))
     if len(saved["observation_names"]) != n_obs:
         raise ValueError(f"{path}: the controller sees {len(saved['observation_names'])} numbers, the {reward} reward {n_obs}")
-    model, norm = ActorCritic(n_obs, hidden), ObservationNorm(n_obs)
+    model, norm = ActorCritic(n_obs, hidden, saved["beta_max"], saved["log2_beta"]), ObservationNorm(n_obs)
     model.load_state_dict(saved["model"])
     norm.load_state_dict(saved["obs_norm"])
-    return model, norm, {**saved, "reward": reward}
+    return model, norm, saved
 
 
 def run_name(args: dict) -> str:
     """What this run is, which is also where it goes: rl_<reward>_<N>modes_<M>masks, plus what makes
     it a different run from another with the same reward and size."""
     name = f"{RUN_NAME}_{args['reward']}_{args['n_modes']}modes_{args['planes']}masks"
+    if args["beta_max"] != OLD_POLICY_DEFAULTS["beta_max"]:   # the controllers before 2026-12-03 have no suffix
+        name += f"_beta-max{args['beta_max']:g}"
     if args.get("init_policy"):
         name += "_no_retraining" if args["rounds"] == 0 else "_fine_tuned"
     if args.get("seed"):
@@ -318,16 +330,17 @@ def main() -> None:
     start_policy = None
     args = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(cli).items()}
     args["test_seeds"] = cli.test_seeds or DEFAULT_TEST_SEEDS
+    args["log2_beta"] = args["beta_max"] != OLD_POLICY_DEFAULTS["beta_max"]   # --beta-max 5 continues an old run
     if cli.init_policy:
         start_policy = load_policy(cli.init_policy, hidden)
-        args["reward"] = start_policy[2]["reward"]
+        args.update({k: start_policy[2][k] for k in ("reward", "beta_max", "log2_beta")})
     folder = run_folder(cli.out_root, run_name(args))
     # The folder is named after the run, so finding a checkpoint there means this very run was
     # interrupted: continue it rather than start again on top of it.
     checkpoint_path = folder / "checkpoint.pt"
     checkpoint = torch.load(checkpoint_path, weights_only=True) if checkpoint_path.exists() else None
     if checkpoint:
-        saved = {"reward": "crosstalk", **checkpoint["state"]["args"]}   # runs from before --reward existed
+        saved = {**OLD_POLICY_DEFAULTS, **checkpoint["state"]["args"]}   # older runs saved fewer settings
         saved.pop("workers", None)       # runs from when episodes could be played on several GPUs
         differs = [k for k in ("n_px", "chunk", "iterations") if saved.get(k) != args[k]]
         if differs:
@@ -342,7 +355,8 @@ def main() -> None:
     system = SystemConfig(n_px=args["n_px"], n_planes=args["planes"])
     env_cfg = EnvConfig(chunk_iterations=args["chunk"], budget_iterations=args["iterations"], reward=args["reward"])
     n_obs = len(observation_names(args["reward"]))
-    model, norm = (start_policy[0], start_policy[1]) if start_policy else (ActorCritic(n_obs, hidden), ObservationNorm(n_obs))
+    model, norm = (start_policy[0], start_policy[1]) if start_policy else (
+        ActorCritic(n_obs, hidden, args["beta_max"], args["log2_beta"]), ObservationNorm(n_obs))
     optimizer = torch.optim.Adam(model.parameters(), lr=ppo_cfg.learning_rate)
     state = {"args": args, "round": 0, "train_episodes": 0, "history": [], "validation_ga": None, "best_validation": None}
     if checkpoint:
@@ -357,6 +371,7 @@ def main() -> None:
         "slurm_job_id": os.environ.get("SLURM_JOB_ID", ""), "host": platform.node(),
         "device": player.device_name, "torch": torch.__version__, "single_precision": args["single"],
         "reward": args["reward"], "N": args["n_modes"], "M": args["planes"],
+        "beta_choice": f"{'log2 scale' if args['log2_beta'] else 'linear'}, 0 to {args['beta_max']:g}",
         "init_policy": args.get("init_policy") or "", "policy_parameters": sum(p.numel() for p in model.parameters()),
     }
     test: dict[int, dict] = {}
@@ -407,7 +422,8 @@ def main() -> None:
                 if state["best_validation"] is None or key > state["best_validation"]:
                     state["best_validation"] = key
                     torch.save({"model": model.state_dict(), "obs_norm": norm.state_dict(), "round": state["round"],
-                                "observation_names": observation_names(args["reward"]), "reward": args["reward"]},
+                                "observation_names": observation_names(args["reward"]), "reward": args["reward"],
+                                **model.beta_settings()},
                                folder / "policy_best.pt")
 
             decisions = sum(len(e["settings"]["focus"]) for e in episodes)
