@@ -2,7 +2,7 @@
 
 Research project (TAU, started Nov 2026). Repo: https://github.com/yoniGit2003/MPLC_RL
 Work happens on two PCs, with the folder in OneDrive. See "Working across two PCs" below.
-Last updated: 2026-12-03 (the sorter plan below is the plan we follow. **Job 1355: RL+GA is 0.73 dB below plain GA on 11/11 test problems, but tuned GA (a constant beta 5) is 0.50 dB below RL+GA on 11/11**, and the ablation shows the controller's gain was its beta path. A bug had capped every beta at 5; fixed. **The sweep above 5 (job 1819, running) shows beta trades light for crosstalk with no best value, so "crosstalk alone decides" needs rethinking; the retrain (job 1821) is on hold until that is decided.** Job 1721 is in its test phase. See "The beta question").
+Last updated: 2026-12-03 (the sorter plan below is the plan we follow. **Job 1355: RL+GA is 0.73 dB below plain GA on 11/11 test problems, but tuned GA (a constant beta 5) is 0.50 dB below RL+GA on 11/11**, and the ablation shows the controller's gain was its beta path. A bug had capped every beta at 5; fixed. **2026-12-04: beta trades light for crosstalk with no best value (job 1819), so the rival is tuned GA's whole curve. Job 1355's learned beta schedule is 0.39 dB below that curve on every test problem (job 1822): a changing beta beats every fixed beta at equal light. The question is now "less crosstalk at the same light"; the retrain (job 1821) is on hold until its reward is changed to match.** Job 1721 (`beat_ga`) finished and is 0.27 dB above the curve. See "The beta question").
 
 ## The research question (set by the user, 2026-11-26; final form 2026-11-29)
 - **The question:** when there are many more modes than masks (N >> M), can an RL controller that steers GA design better devices than the methods in use (WFM, vanilla GD, plain GA, tuned GA), at the same design cost?
@@ -144,9 +144,28 @@ Later tasks
   gives ~1.97%); beta + gamma 0.21 dB; the whole controller 0.11 dB; its step path -0.12 dB (nothing). Low beta
   early and high beta late cuts crosstalk 13% for 0.3% of the light; its other moves spent light, which its
   crosstalk-only reward did not mind.
-- **Being confirmed (job 1822):** tuned GA at beta 2.5, 3, 3.5 and 4 on the 11 test problems
-  (`baselines.py --curve-betas`), real curve points where those designs sit. If the beta path stays below the
-  curve, that is already a result: a beta that changes during the design beats every fixed beta at equal light.
+- **Confirmed (job 1822, 2026-12-04): a beta that changes during the design beats every fixed beta at equal light.**
+  Tuned GA's curve on the 11 test problems (medians, efficiency / crosstalk): beta 2 12.87% / 2.051%, 2.5 12.76% /
+  1.891%, 3 12.68% / 1.781%, 3.5 12.58% / 1.693%, 4 12.51% / 1.629%, 5 12.39% / 1.547%, 64 10.28% / 1.285%.
+  Each design against its own problem's curve, at its own efficiency (dB below the curve, > 0 = better):
+
+  | Design | dB below the curve | Problems | Wilcoxon p |
+  |---|---|---|---|
+  | **Job 1355's beta path alone** (replayed) | **+0.39** [+0.23, +0.52] | 9/9 in range; on the other 2 it has *more* light than plain GA and 0.5 dB less crosstalk | 0.0039 |
+  | Its beta + gamma path | +0.15 | 10/10 | 0.002 |
+  | Its whole path (replayed) | +0.19 | 10/11 | 0.003 |
+  | Job 1355's controller | +0.10 | 10/11 | 0.005 |
+  | Its step path alone | -0.14 | 0/8 | |
+  | Job 1721's controller (`beat_ga`) | **-0.27** | 0/11 | 0.001 |
+  | Vanilla GD | -1.95 | 1/11 | |
+
+  So the beta schedule job 1355 learned (beta 2.4 → 1.2 at ~20% of the budget → 3.3 at the end) gives ~0.4 dB
+  (~9%) less crosstalk than any fixed beta delivering the same light. The controller's other moves (gamma, the
+  step size) spent light, which a crosstalk-only reward did not mind, and diluted that to 0.1 dB. Job 1721's
+  reward (`beat_ga`, all four metrics) traded worse than a fixed beta: +0.13 dB crosstalk and +6.6% speed over
+  plain GA for 0.8% less light, below plain GA on its score on 11/11.
+  Still open: whether a simple hand-written beta ramp does as well (the next fair rival), and how far a
+  controller trained for "below the curve" can go.
 - **Then, not yet decided:** the rival is the curve. A controller is better if it has
   less crosstalk at no less light than a point on tuned GA's curve. For the retrain: start at one point beta* of
   the curve and reward the smaller of the crosstalk and efficiency margins over tuned GA at beta*
@@ -221,14 +240,14 @@ GA, "change nothing" equals the rival, and whatever is learned beyond it is the 
 | 289 | Stage A: WFM and GA over N in {3..55}, M in {3,5} | srvr | done, `outputs/wfm_vs_ga_sorter/` |
 | 299 | Stage A: GA on 11 problems (original + 10 mixed), N=55, M=5 | srvr-2 | done, `outputs/ga_instance_variation/` |
 | 1355 | RL, reward `crosstalk`, 60 rounds x 8 episodes, commit 4a8e96c | srvr-1 | **done** 2026-11-29 23:43 (4 d 2:49), downloaded and analysed, `outputs/rl_crosstalk_55modes_5masks/` |
-| 1721 | RL, reward `beat_ga`, one GPU, commit ca44a06 | srvr-1 | **running** since 2026-11-29 23:43; ~4 days (time limit 6 days) |
+| 1721 | RL, reward `beat_ga`, one GPU, commit ca44a06 | srvr-1 | **done** 2026-12-04 02:31 (4 d 2:49), downloaded to `outputs/rl_beat_ga_55modes_5masks/` (the cluster folder keeps its old name `train_rl_controller_beat_ga_2026-11-29_2343_job1721`). Its score over plain GA is negative on 11/11 and it lies 0.27 dB above tuned GA's curve |
 | 1748 | Tuned GA's step-size grid, beta dials and vanilla GD at 55x5, commit 0c559d7 | srvr-2 | **cancelled** after 11:26 running, replaced by the ablation plan; its finished designs are in `outputs/baselines/55modes_5masks/` and job 1763 continues there. Its tuning table is the result that killed tuned GA (above) |
 | 1772 | 55x5 beta sweep (`--tune-beta`) | srvr-2 | **done** 2026-12-03 (8:03), downloaded. "Chose beta 8", which really ran at 5 (the cap bug above); its tuning table in run.log was overwritten by 1773, the `dev_ga_b*` files hold it |
 | 1773 | 55x5: vanilla GD finished and the four ablations of job 1355's path | srvr-2 | **done** 2026-12-03 (9:38), downloaded to `outputs/baselines/55modes_5masks/` |
 | 1774-1778 | Vanilla GD at 70x5, 78x5, 55x4, 28x5, 55x3 | srvr-2 | **done** 2026-12-03, downloaded to `outputs/baselines/<N>modes_<M>masks/` |
 | 1763, 1764-1768, 1771 | earlier submissions of the same baselines | | cancelled while pending and resubmitted as 1772-1778 |
-| 1819 | 55x5 beta sweep redone without the cap: beta 8, 16, 32, 64 on development problems 1, 2 (1, 2, 4, 5 reused), the winner on the 11 test problems; commit 8aa48c2 | any free GPU | **queued** 2026-12-03, 8 h limit; continues `outputs/baselines/55modes_5masks/` (the cluster's b8 files were renamed b5 first) |
-| 1822 | 55x5: tuned GA at beta 2.5, 3, 3.5, 4 on the 11 test problems (`--curve-betas`; also `--tune-beta --schedules` so run.log lists everything in the folder); commit 23225cc | any free GPU | **queued** 2026-12-03 ~23:45 behind 1819 (`afterany:1819`), ~10 GPU h, 16 h limit; continues `outputs/baselines/55modes_5masks/` |
+| 1819 | 55x5 beta sweep redone without the cap: beta 8, 16, 32, 64 on development problems 1, 2 (1, 2, 4, 5 reused), the winner on the 11 test problems; commit 8aa48c2 | srvr-2 | **done** 2026-12-04 00:47 (4:10): no best beta, the winner is the grid's top, 64 (see "The beta question"); downloaded |
+| 1822 | 55x5: tuned GA at beta 2.5, 3, 3.5, 4 on the 11 test problems (`--curve-betas`; also `--tune-beta --schedules` so run.log lists everything in the folder); commit 23225cc | srvr-2 | **done** 2026-12-04 10:25 (9:38), downloaded and checked byte for byte |
 | 1821 | RL retrain, reward `crosstalk`, `--beta-start tuned` (starts at the sweep's best constant beta), beta on a log2 scale up to 64; commit f8807a1 | any free GPU | **on hold** since 2026-12-03 ~23:15 (the sweep chose beta 64, see "The beta question"; `scontrol release 1821` lets it go, but it should be replaced). Queued behind 1819 (`afterok:1819`), 6 d limit; folder `rl_crosstalk_55modes_5masks_beta-max64_beta-start<b>`. Replaces 1820 (the same from beta 2, cancelled while pending) |
 - Job 1355's results are in `outputs/rl_crosstalk_55modes_5masks/`; the local copy was verified file by file and the cluster copy deleted. Its results are in "What we know" above. During training, validation crosstalk fell 2.027% (round 5) to **1.762%** (round 50, the saved best policy). Resuming it with newer code works (missing settings default to the crosstalk reward) but repeats its plain-GA baseline (~25 min).
 - `~/mplc_rl` is the only folder on the cluster again (`~/mplc_rl_next`, the staging copy for job 1748, was removed on 2026-11-30 and its results folder moved into `~/mplc_rl/outputs/baselines/55modes_5masks`).

@@ -1,11 +1,11 @@
 BASELINES LOG
 
 [run]
-started            2026-12-01 10:09:25
-finished           2026-12-01 19:47:23
+started            2026-12-04 00:47:46
+finished           2026-12-04 10:25:18
 phase              finished
-git_commit         10fc4a8
-slurm_job_id       1773
+git_commit         23225cc
+slurm_job_id       1822
 host               srvr-2.taueng.local
 device             NVIDIA GeForce RTX 2080 Ti
 torch              2.6.0+cu124
@@ -20,19 +20,20 @@ schedule-<knobs>: the controller's recorded path for that problem, replaying onl
 all crosstalk/efficiency numbers padded, in %; crosstalk_db = 10 log10 of the fraction
 
 [settings]
-data        data/Total_speckle_sorter_bases.mat
-out_root    outputs
-schedules   schedules_job1355.json
-tune_beta   False
-n_modes     55
-planes      5
-n_px        700
-iterations  1500
-chunk       25
-dev_seeds   1 2
-test_seeds  0 200 201 202 203 204 205 206 207 208 209
-single      True
-device      cuda
+data         data/Total_speckle_sorter_bases.mat
+out_root     outputs
+schedules    schedules_job1355.json
+tune_beta    True
+curve_betas  2.5 3.0 3.5 4.0
+n_modes      55
+planes       5
+n_px         700
+iterations   1500
+chunk        25
+dev_seeds    1 2
+test_seeds   0 200 201 202 203 204 205 206 207 208 209
+single       True
+device       cuda
 
 [tuning]  on development problems 1 2, lowest crosstalk wins
 config     kind  crosstalk_pct  efficiency_pct  worst_crosstalk_pct  chosen
@@ -40,60 +41,123 @@ gd_lr0.01    gd          3.445          12.222               27.036
 gd_lr0.03    gd          3.112          12.630               30.428
 gd_lr0.1     gd          3.056          12.602               20.188
 gd_lr0.3     gd          2.688          12.248               11.314      <-
+ga_b1        ga          2.777          13.186                3.364
+ga_b2        ga          2.053          12.905                2.392
+ga_b4        ga          1.630          12.521                1.988
+ga_b5        ga          1.552          12.418                1.863
+ga_b8        ga          1.435          12.106                1.736
+ga_b16       ga          1.336          11.693                1.600
+ga_b32       ga          1.297          11.219                1.589
+ga_b64       ga          1.262          10.375                1.549      <-
 
 [test]  compare with plain GA, WFM and the RL runs: python -m experiments.compare_methods <rl run> <this folder>
 seed               method           config  crosstalk_pct  crosstalk_db  efficiency_pct  worst_crosstalk_pct  propagations
 0                      gd         gd_lr0.3          2.187        -16.60          12.241                9.082         45001
+0            tuned-ga-b64           ga_b64          1.273        -18.95          10.256                1.574         45005
+0           tuned-ga-b2.5          ga_b2.5          1.891        -17.23          12.752                2.429         45005
+0             tuned-ga-b3            ga_b3          1.783        -17.49          12.678                2.143         45005
+0           tuned-ga-b3.5          ga_b3.5          1.703        -17.69          12.575                2.171         45005
+0             tuned-ga-b4            ga_b4          1.620        -17.91          12.507                2.006         45005
 0           schedule-step             step          2.060        -16.86          12.860                2.392         45005
 0           schedule-beta             beta          1.797        -17.45          12.850                2.096         45005
 0     schedule-beta-gamma       beta+gamma          1.739        -17.60          12.670                2.076         45005
 0            schedule-all  step+beta+gamma          1.742        -17.59          12.704                2.165         45005
 200                    gd         gd_lr0.3          2.536        -15.96          12.241                4.794         45001
+200          tuned-ga-b64           ga_b64          1.306        -18.84          10.356                1.616         45005
+200         tuned-ga-b2.5          ga_b2.5          1.899        -17.22          12.800                2.265         45005
+200           tuned-ga-b3            ga_b3          1.784        -17.49          12.715                2.098         45005
+200         tuned-ga-b3.5          ga_b3.5          1.709        -17.67          12.619                2.116         45005
+200           tuned-ga-b4            ga_b4          1.637        -17.86          12.540                1.971         45005
 200         schedule-step             step          2.053        -16.88          12.863                2.480         45005
 200         schedule-beta             beta          1.785        -17.48          12.847                2.125         45005
 200   schedule-beta-gamma       beta+gamma          1.757        -17.55          12.719                2.135         45005
 200          schedule-all  step+beta+gamma          1.759        -17.55          12.742                2.192         45005
 201                    gd         gd_lr0.3          1.830        -17.38          12.334                7.079         45001
+201          tuned-ga-b64           ga_b64          1.282        -18.92          10.269                1.835         45005
+201         tuned-ga-b2.5          ga_b2.5          1.889        -17.24          12.778                2.463         45005
+201           tuned-ga-b3            ga_b3          1.770        -17.52          12.654                2.266         45005
+201         tuned-ga-b3.5          ga_b3.5          1.684        -17.74          12.598                2.135         45005
+201           tuned-ga-b4            ga_b4          1.628        -17.88          12.513                2.204         45005
 201         schedule-step             step          2.061        -16.86          12.854                2.670         45005
 201         schedule-beta             beta          1.784        -17.48          12.831                2.229         45005
 201   schedule-beta-gamma       beta+gamma          1.749        -17.57          12.750                2.410         45005
 201          schedule-all  step+beta+gamma          1.720        -17.64          12.715                2.157         45005
 202                    gd         gd_lr0.3          1.486        -18.28          12.407                4.129         45001
+202          tuned-ga-b64           ga_b64          1.291        -18.89          10.245                1.728         45005
+202         tuned-ga-b2.5          ga_b2.5          1.888        -17.24          12.804                2.321         45005
+202           tuned-ga-b3            ga_b3          1.770        -17.52          12.704                2.152         45005
+202         tuned-ga-b3.5          ga_b3.5          1.693        -17.71          12.539                2.098         45005
+202           tuned-ga-b4            ga_b4          1.616        -17.91          12.493                1.918         45005
 202         schedule-step             step          2.051        -16.88          12.854                2.427         45005
 202         schedule-beta             beta          1.777        -17.50          12.791                2.243         45005
 202   schedule-beta-gamma       beta+gamma          1.734        -17.61          12.716                2.101         45005
 202          schedule-all  step+beta+gamma          1.729        -17.62          12.646                2.116         45005
 203                    gd         gd_lr0.3          2.122        -16.73          12.265                4.824         45001
+203          tuned-ga-b64           ga_b64          1.276        -18.94          10.238                1.678         45005
+203         tuned-ga-b2.5          ga_b2.5          1.894        -17.23          12.682                2.337         45005
+203           tuned-ga-b3            ga_b3          1.781        -17.49          12.636                2.238         45005
+203         tuned-ga-b3.5          ga_b3.5          1.693        -17.71          12.556                2.168         45005
+203           tuned-ga-b4            ga_b4          1.629        -17.88          12.487                2.168         45005
 203         schedule-step             step          2.018        -16.95          12.736                2.484         45005
 203         schedule-beta             beta          1.764        -17.54          12.715                2.133         45005
 203   schedule-beta-gamma       beta+gamma          1.730        -17.62          12.635                2.152         45005
 203          schedule-all  step+beta+gamma          1.726        -17.63          12.615                2.094         45005
 204                    gd         gd_lr0.3          3.138        -15.03          12.228               31.497         45001
+204          tuned-ga-b64           ga_b64          1.295        -18.88          10.389                1.676         45005
+204         tuned-ga-b2.5          ga_b2.5          1.867        -17.29          12.764                2.338         45005
+204           tuned-ga-b3            ga_b3          1.785        -17.48          12.683                2.130         45005
+204         tuned-ga-b3.5          ga_b3.5          1.688        -17.73          12.559                2.064         45005
+204           tuned-ga-b4            ga_b4          1.638        -17.86          12.558                2.029         45005
 204         schedule-step             step          2.038        -16.91          12.862                2.418         45005
 204         schedule-beta             beta          1.787        -17.48          12.831                2.224         45005
 204   schedule-beta-gamma       beta+gamma          1.768        -17.52          12.788                2.073         45005
 204          schedule-all  step+beta+gamma          1.743        -17.59          12.727                2.199         45005
 205                    gd         gd_lr0.3          2.263        -16.45          12.227                8.979         45001
+205          tuned-ga-b64           ga_b64          1.302        -18.85          10.218                1.696         45005
+205         tuned-ga-b2.5          ga_b2.5          1.875        -17.27          12.705                2.311         45005
+205           tuned-ga-b3            ga_b3          1.775        -17.51          12.590                2.053         45005
+205         tuned-ga-b3.5          ga_b3.5          1.684        -17.74          12.583                1.980         45005
+205           tuned-ga-b4            ga_b4          1.623        -17.90          12.479                2.035         45005
 205         schedule-step             step          2.037        -16.91          12.850                2.413         45005
 205         schedule-beta             beta          1.761        -17.54          12.738                2.073         45005
 205   schedule-beta-gamma       beta+gamma          1.739        -17.60          12.718                2.195         45005
 205          schedule-all  step+beta+gamma          1.727        -17.63          12.671                2.126         45005
 206                    gd         gd_lr0.3          2.392        -16.21          12.296               13.277         45001
+206          tuned-ga-b64           ga_b64          1.264        -18.98          10.331                1.761         45005
+206         tuned-ga-b2.5          ga_b2.5          1.900        -17.21          12.857                2.396         45005
+206           tuned-ga-b3            ga_b3          1.784        -17.49          12.690                2.373         45005
+206         tuned-ga-b3.5          ga_b3.5          1.704        -17.68          12.700                2.268         45005
+206           tuned-ga-b4            ga_b4          1.643        -17.84          12.576                2.214         45005
 206         schedule-step             step          2.057        -16.87          12.884                2.742         45005
 206         schedule-beta             beta          1.815        -17.41          12.900                2.321         45005
 206   schedule-beta-gamma       beta+gamma          1.760        -17.54          12.806                2.186         45005
 206          schedule-all  step+beta+gamma          1.784        -17.49          12.885                2.225         45005
 207                    gd         gd_lr0.3          2.427        -16.15          12.310               12.756         45001
+207          tuned-ga-b64           ga_b64          1.291        -18.89          10.279                1.843         45005
+207         tuned-ga-b2.5          ga_b2.5          1.866        -17.29          12.710                2.498         45005
+207           tuned-ga-b3            ga_b3          1.764        -17.54          12.672                2.360         45005
+207         tuned-ga-b3.5          ga_b3.5          1.688        -17.73          12.566                2.300         45005
+207           tuned-ga-b4            ga_b4          1.634        -17.87          12.510                2.157         45005
 207         schedule-step             step          2.021        -16.94          12.799                2.693         45005
 207         schedule-beta             beta          1.789        -17.47          12.851                2.444         45005
 207   schedule-beta-gamma       beta+gamma          1.697        -17.70          12.610                2.298         45005
 207          schedule-all  step+beta+gamma          1.719        -17.65          12.670                2.168         45005
 208                    gd         gd_lr0.3          3.047        -15.16          12.233               50.517         45001
+208          tuned-ga-b64           ga_b64          1.232        -19.09          10.435                1.726         45005
+208         tuned-ga-b2.5          ga_b2.5          1.899        -17.21          12.804                2.292         45005
+208           tuned-ga-b3            ga_b3          1.787        -17.48          12.700                2.264         45005
+208         tuned-ga-b3.5          ga_b3.5          1.691        -17.72          12.619                2.273         45005
+208           tuned-ga-b4            ga_b4          1.629        -17.88          12.554                2.423         45005
 208         schedule-step             step          2.034        -16.92          12.802                2.565         45005
 208         schedule-beta             beta          1.793        -17.46          12.796                2.248         45005
 208   schedule-beta-gamma       beta+gamma          1.760        -17.54          12.745                2.230         45005
 208          schedule-all  step+beta+gamma          1.742        -17.59          12.640                2.454         45005
 209                    gd         gd_lr0.3          2.671        -15.73          12.315               17.245         45001
+209          tuned-ga-b64           ga_b64          1.285        -18.91          10.364                1.664         45005
+209         tuned-ga-b2.5          ga_b2.5          1.892        -17.23          12.720                2.347         45005
+209           tuned-ga-b3            ga_b3          1.777        -17.50          12.640                2.217         45005
+209         tuned-ga-b3.5          ga_b3.5          1.695        -17.71          12.609                2.030         45005
+209           tuned-ga-b4            ga_b4          1.638        -17.86          12.444                1.960         45005
 209         schedule-step             step          2.073        -16.83          12.874                2.411         45005
 209         schedule-beta             beta          1.804        -17.44          12.837                2.367         45005
 209   schedule-beta-gamma       beta+gamma          1.759        -17.55          12.715                2.133         45005
@@ -110,6 +174,10 @@ dev_ga_b32_seed1.pt
 dev_ga_b32_seed2.pt
 dev_ga_b4_seed1.pt
 dev_ga_b4_seed2.pt
+dev_ga_b5_seed1.pt
+dev_ga_b5_seed2.pt
+dev_ga_b64_seed1.pt
+dev_ga_b64_seed2.pt
 dev_ga_b8_seed1.pt
 dev_ga_b8_seed2.pt
 dev_ga_s0.15_b2_g0_seed1.pt
@@ -191,15 +259,70 @@ test_schedule-step_seed206.pt
 test_schedule-step_seed207.pt
 test_schedule-step_seed208.pt
 test_schedule-step_seed209.pt
-test_tuned-ga-b8_seed0.pt
-test_tuned-ga-b8_seed200.pt
-test_tuned-ga-b8_seed201.pt
-test_tuned-ga-b8_seed202.pt
-test_tuned-ga-b8_seed203.pt
-test_tuned-ga-b8_seed204.pt
-test_tuned-ga-b8_seed205.pt
-test_tuned-ga-b8_seed206.pt
-test_tuned-ga-b8_seed207.pt
-test_tuned-ga-b8_seed208.pt
-test_tuned-ga-b8_seed209.pt
+test_tuned-ga-b2.5_seed0.pt
+test_tuned-ga-b2.5_seed200.pt
+test_tuned-ga-b2.5_seed201.pt
+test_tuned-ga-b2.5_seed202.pt
+test_tuned-ga-b2.5_seed203.pt
+test_tuned-ga-b2.5_seed204.pt
+test_tuned-ga-b2.5_seed205.pt
+test_tuned-ga-b2.5_seed206.pt
+test_tuned-ga-b2.5_seed207.pt
+test_tuned-ga-b2.5_seed208.pt
+test_tuned-ga-b2.5_seed209.pt
+test_tuned-ga-b3.5_seed0.pt
+test_tuned-ga-b3.5_seed200.pt
+test_tuned-ga-b3.5_seed201.pt
+test_tuned-ga-b3.5_seed202.pt
+test_tuned-ga-b3.5_seed203.pt
+test_tuned-ga-b3.5_seed204.pt
+test_tuned-ga-b3.5_seed205.pt
+test_tuned-ga-b3.5_seed206.pt
+test_tuned-ga-b3.5_seed207.pt
+test_tuned-ga-b3.5_seed208.pt
+test_tuned-ga-b3.5_seed209.pt
+test_tuned-ga-b3_seed0.pt
+test_tuned-ga-b3_seed200.pt
+test_tuned-ga-b3_seed201.pt
+test_tuned-ga-b3_seed202.pt
+test_tuned-ga-b3_seed203.pt
+test_tuned-ga-b3_seed204.pt
+test_tuned-ga-b3_seed205.pt
+test_tuned-ga-b3_seed206.pt
+test_tuned-ga-b3_seed207.pt
+test_tuned-ga-b3_seed208.pt
+test_tuned-ga-b3_seed209.pt
+test_tuned-ga-b4_seed0.pt
+test_tuned-ga-b4_seed200.pt
+test_tuned-ga-b4_seed201.pt
+test_tuned-ga-b4_seed202.pt
+test_tuned-ga-b4_seed203.pt
+test_tuned-ga-b4_seed204.pt
+test_tuned-ga-b4_seed205.pt
+test_tuned-ga-b4_seed206.pt
+test_tuned-ga-b4_seed207.pt
+test_tuned-ga-b4_seed208.pt
+test_tuned-ga-b4_seed209.pt
+test_tuned-ga-b5_seed0.pt
+test_tuned-ga-b5_seed200.pt
+test_tuned-ga-b5_seed201.pt
+test_tuned-ga-b5_seed202.pt
+test_tuned-ga-b5_seed203.pt
+test_tuned-ga-b5_seed204.pt
+test_tuned-ga-b5_seed205.pt
+test_tuned-ga-b5_seed206.pt
+test_tuned-ga-b5_seed207.pt
+test_tuned-ga-b5_seed208.pt
+test_tuned-ga-b5_seed209.pt
+test_tuned-ga-b64_seed0.pt
+test_tuned-ga-b64_seed200.pt
+test_tuned-ga-b64_seed201.pt
+test_tuned-ga-b64_seed202.pt
+test_tuned-ga-b64_seed203.pt
+test_tuned-ga-b64_seed204.pt
+test_tuned-ga-b64_seed205.pt
+test_tuned-ga-b64_seed206.pt
+test_tuned-ga-b64_seed207.pt
+test_tuned-ga-b64_seed208.pt
+test_tuned-ga-b64_seed209.pt
 tuning.png
