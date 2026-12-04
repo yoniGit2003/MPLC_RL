@@ -22,8 +22,8 @@ from mplc.gradient_descent import GDConfig, GDStepper, gd_propagations_per_itera
 from mplc.optics import MPLC, SystemConfig
 from mplc.sorter import DATA_PATH, evaluate_padded, load_speckle_sorter, make_instance
 from rl.designs import play_episode
-from rl.env import PERTURBATIONS, REWARD_METRICS, Action, EnvConfig, GASchedule, MPLCEnv
-from rl.ga_comparison import GACurve, margins, score
+from rl.env import CURVE_REWARD, PERTURBATIONS, REWARD_METRICS, Action, EnvConfig, GASchedule, MPLCEnv
+from rl.ga_comparison import GACurve, LightCurve, margins, score
 from rl.ppo import ActorCritic
 
 # A tiny problem: 6 modes on the stored 400 px bases, 3 planes. The chunks (25) do not line up
@@ -103,16 +103,27 @@ def main() -> None:
                           plain["padded_evaluations"] == len(plain["trace"]["propagations"])))
     schedule = GASchedule(step_end=0.5)   # not plain GA, so the margins are not all 0
     schedule_trace = play_episode(env, task, schedule=schedule)["trace"]
+    # Tuned GA's curve from constant-beta designs of this problem, for the below_curve reward.
+    curve_finals = {beta: [play_episode(env, task, schedule=GASchedule(beta=beta))["final"]] for beta in (1.0, 2.0, 4.0)}
+    light_curve = LightCurve.from_designs(curve_finals)
+    on_curve = [light_curve.below(f[0]["efficiency"], f[0]["crosstalk"]) for f in curve_finals.values()]
+    results.append(report(f"tuned GA's own designs lie on its curve ({max(map(abs, on_curve)):.1e})",
+                          max(map(abs, on_curve)) < 1e-9))
     for reward, metrics in REWARD_METRICS.items():
         reward_env = MPLCEnv(MPLC(system, DEVICE, DTYPE),
                              EnvConfig(chunk_iterations=CHUNK, budget_iterations=ITERATIONS, ga=ga_cfg, reward=reward))
-        reward_env.ga_curve = ga_curve
+        reward_env.ga_curve, reward_env.light_curve = ga_curve, light_curve
         reward_env.reset(task)
+        start = light_curve.below(reward_env.metrics.efficiency, reward_env.metrics.crosstalk)
         total, done = 0.0, False
         while not done:
             _, step_reward, done, _ = reward_env.step(schedule.action(reward_env))
             total += step_reward
-        if metrics:
+        if reward == CURVE_REWARD:
+            final = reward_env.metrics
+            expected = light_curve.below(final.efficiency, final.crosstalk) - start
+            name = f"reward {reward}: the episode's rewards add up to the final margin below tuned GA's curve, minus the start's"
+        elif metrics:
             expected = score(margins(schedule_trace, ga_curve), metrics)
             name = f"reward {reward}: the episode's rewards add up to the score over {', '.join(metrics)}"
         else:

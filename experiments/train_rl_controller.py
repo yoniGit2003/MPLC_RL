@@ -10,6 +10,10 @@ What the controller is trained for (--reward, rl/env.py):
   crosstalk                  the final crosstalk only (job 1355); efficiency is only measured
   beat_ga                    at least as good as plain GA on all four metrics (crosstalk, efficiency,
                              worst-mode crosstalk, speed), i.e. the smallest of those margins (job 1721)
+  below_curve                less crosstalk than tuned GA at the same light: how far the design ends below
+                             tuned GA's crosstalk-against-light curve, read from the beta sweep at this size
+                             (outputs/baselines/<N>modes_<M>masks, baselines.py --tune-beta). The question
+                             since 2026-12-04: more beta buys less crosstalk with light, so that is no gain
 Whatever it is trained for, everything is measured: crosstalk, efficiency, worst mode and fidelity,
 during training, during validation, and against plain GA and WFM on the test problems.
 
@@ -79,14 +83,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
-from experiments.baselines import tuned_beta
+from experiments.baselines import light_curve, tuned_beta
 from experiments.compare_methods import analyse
 from mplc.optics import SystemConfig
 from mplc.run_log import git_commit, key_values, now, pct, run_folder, table
 from mplc.sorter import DATA_PATH
 from rl.designs import DesignPlayer, design_job
-from rl.env import PERTURBATIONS, REWARD_METRICS, REWARDS, EnvConfig, observation_names
-from rl.ga_comparison import METRICS, GACurve, margins, margins_against, score, summary_table, verdict
+from rl.env import CURVE_REWARD, PERTURBATIONS, REWARD_METRICS, REWARDS, EnvConfig, observation_names
+from rl.ga_comparison import METRICS, GACurve, LightCurve, margins, margins_against, score, summary_table, verdict
 from rl.ppo import BETA_MAX, ActorCritic, ObservationNorm, PPOConfig, ppo_update, training_batch
 
 RUN_NAME = "rl"   # the folder is rl_<reward>_<N>modes_<M>masks; the script keeps its descriptive name
@@ -236,6 +240,17 @@ def write_log(path: Path, run_info: dict, args: dict, system: SystemConfig, env_
     lines += table(["seed", "crosstalk_pct", "efficiency_pct", "worst_crosstalk_pct", "fidelity_pct"],
                    [[str(s), pct(t["crosstalk"][-1]), pct(t["efficiency"][-1]), pct(t["worst_crosstalk"][-1]),
                      pct(t["fidelity"][-1]) if "fidelity" in t else ""] for s, t in baseline.items()]) + [""]
+    if state.get("light_curve"):
+        curve = LightCurve(**state["light_curve"])
+        lines += ["[light_curve]  tuned GA's final crosstalk against light on the development problems: the reward's yardstick"]
+        lines += table(["beta", "efficiency_pct", "crosstalk_pct", "crosstalk_db"],
+                       [[f"{b:g}", pct(e), pct(c), f"{10 * np.log10(c):.2f}"]
+                        for b, e, c in zip(curve.betas, curve.efficiency, curve.crosstalk)]) + [""]
+        rows = [[str(s), method, f"{10 / np.log(10) * curve.below(r['final']['efficiency'], r['final']['crosstalk']):+.3f}"]
+                for s, by_method in test.items() for method, r in by_method.items() if method in ("ga", "rl")]
+        lines += ["[below_curve]  dB below that curve at the design's own efficiency (> 0 = less crosstalk than tuned "
+                  "GA at the same light); the final judgement uses each test problem's own curve (compare_methods)"]
+        lines += table(["seed", "method", "below_curve_db"], rows) + [""]
     lines += ["[training]"] + table(TRAINING_COLUMNS, [training_row(h) for h in state["history"]]) + [""]
     lines += ["[test_results]"] + table(TEST_COLUMNS, test_rows(test)) + [""]
     lines += ["[test_summary]"] + test_summary(test) + [""]
@@ -379,6 +394,14 @@ def main() -> None:
         state = {**state, **checkpoint["state"], "args": args}
 
     player = DesignPlayer(args, torch.device(args["device"]))
+    curve = None
+    if args["reward"] == CURVE_REWARD:
+        # Tuned GA's curve, read once from the beta sweep at this size and kept, so a resumed run uses the same one.
+        if not state.get("light_curve"):
+            sweep = Path(args["out_root"]) / "baselines" / f"{args['n_modes']}modes_{args['planes']}masks"
+            state["light_curve"] = asdict(light_curve(sweep))
+        curve = LightCurve(**state["light_curve"])
+        player.env.light_curve = curve
     run_info = {
         "started": now(), "finished": "", "phase": "", "git_commit": git_commit(),
         "slurm_job_id": os.environ.get("SLURM_JOB_ID", ""), "host": platform.node(),
@@ -430,8 +453,12 @@ def main() -> None:
                 reward_metrics = REWARD_METRICS[args["reward"]]
                 validation = {k: float(np.mean([r["final"][final] for r in records])) for k, final in VALIDATION_METRICS.items()}
                 validation["score"] = float(np.mean([score(m) for m in per_problem]))
-                validation["reward_score"] = (float(np.mean([score(m, reward_metrics) for m in per_problem]))
-                                              if reward_metrics else None)
+                if curve:   # how far below tuned GA's curve the final designs are
+                    validation["reward_score"] = float(np.mean([curve.below(r["final"]["efficiency"], r["final"]["crosstalk"])
+                                                                for r in records]))
+                else:
+                    validation["reward_score"] = (float(np.mean([score(m, reward_metrics) for m in per_problem]))
+                                                  if reward_metrics else None)
                 # What counts as best follows the reward: the lowest crosstalk, or the highest score over its own metrics.
                 key = validation["reward_score"] if reward_metrics else -validation["crosstalk"]
                 if state["best_validation"] is None or key > state["best_validation"]:

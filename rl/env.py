@@ -29,7 +29,12 @@ a real device would lose), and all adding up over an episode to the quantity the
   "beat_ga"        the change of the score over GA on all four metrics (rl/ga_comparison.py: crosstalk,
                    efficiency, worst-mode crosstalk and speed); sums to the final score, which is >= 0
                    exactly when the design is at least as good as plain GA on all four (job 1721).
-The last two need `env.ga_curve` (plain GA's metrics against design cost); without it the reward is 0.
+  "below_curve"    the question since 2026-12-04: less crosstalk at the same light than tuned GA. The
+                   change of the design's margin below tuned GA's crosstalk-against-light curve
+                   (rl/ga_comparison.py LightCurve); sums to the final margin minus the flat masks' one,
+                   which no action changes. Sliding along the curve (more beta, less light) earns nothing.
+"crosstalk_keep_efficiency" and "beat_ga" need `env.ga_curve` (plain GA's metrics against design cost),
+"below_curve" needs `env.light_curve`; without them the reward is 0.
 The agent also sees the margins its reward is made of.
 
 The interface follows Gym (reset / step) without depending on it.
@@ -47,13 +52,15 @@ from mplc.ga_stepper import GAStepper, propagations_per_iteration
 from mplc.optics import MPLC
 from mplc.sorter import SorterMetrics, SorterTask, evaluate_padded
 
-from .ga_comparison import METRICS, GACurve, MarginTracker
+from .ga_comparison import METRICS, GACurve, LightCurve, MarginTracker
 
 REWARD_METRICS = {        # the margins over plain GA the reward's score is the smallest of
     "crosstalk": (),                                            # no margins: the crosstalk drop itself
     "crosstalk_keep_efficiency": ("crosstalk", "efficiency"),   # the sorter's rule
     "beat_ga": METRICS,                                         # all four
+    "below_curve": ("below_curve",),                            # not over plain GA: below tuned GA's curve
 }
+CURVE_REWARD = "below_curve"
 REWARDS = tuple(REWARD_METRICS)
 
 PERTURBATIONS = ("none", "kick", "wfm_sweep", "revert_to_best")
@@ -184,13 +191,15 @@ class MPLCEnv:
         self.cost_per_iteration = propagations_per_iteration(mplc.n_planes)
         self.budget = mplc.n_planes + self.cost_per_iteration * self.cfg.budget_iterations  # plain GA's design cost
         self.observation_names = observation_names(self.cfg.reward)
-        self.ga_curve: GACurve | None = None   # plain GA's metrics against design cost, for the "beat_ga" reward
+        self.ga_curve: GACurve | None = None         # plain GA's metrics against design cost (margin rewards)
+        self.light_curve: LightCurve | None = None   # tuned GA's crosstalk against light (the "below_curve" reward)
 
     def reset(self, task: SorterTask) -> np.ndarray:
         """Start a new episode on `task` from flat masks."""
         self.task = task
         reward_metrics = REWARD_METRICS[self.cfg.reward]
-        self.tracker = MarginTracker(self.ga_curve, reward_metrics) if reward_metrics and self.ga_curve else None
+        over_ga = reward_metrics and self.cfg.reward != CURVE_REWARD
+        self.tracker = MarginTracker(self.ga_curve, reward_metrics) if over_ga and self.ga_curve else None
         self.ga = GAStepper(self.mplc, task, self.ga_cfg)
         self.generator = torch.Generator().manual_seed(self.cfg.seed)
         self.padded_evaluations = 0
@@ -198,6 +207,7 @@ class MPLCEnv:
 
         self.metrics = self._measure()
         self.previous_metrics = self.metrics
+        self.below_curve = self._below_curve()
         self.best_crosstalk, self.best_masks = self.metrics.crosstalk, self.ga.masks.clone()
         self.steps_since_best = 0
         self.last_perturbation = "none"
@@ -234,9 +244,16 @@ class MPLCEnv:
 
     # ------------------------------------------------------------ internals
 
+    def _below_curve(self) -> float:
+        """The current design's margin below tuned GA's curve (0 without a curve)."""
+        return self.light_curve.below(self.metrics.efficiency, self.metrics.crosstalk) if self.light_curve else 0.0
+
     def _reward(self, crosstalk_before: float) -> float:
         if not REWARD_METRICS[self.cfg.reward]:
             return math.log(crosstalk_before / self.metrics.crosstalk)
+        if self.cfg.reward == CURVE_REWARD:
+            before, self.below_curve = self.below_curve, self._below_curve()
+            return self.below_curve - before
         if self.tracker is None:   # a margin reward before plain GA's curve is known (e.g. while playing plain GA itself)
             return 0.0
         score_before = self.tracker.score
@@ -311,7 +328,9 @@ class MPLCEnv:
             "gamma": s.gamma,
             "focus": -1.0 if s.focus is None else s.focus,
         }
-        if REWARD_METRICS[self.cfg.reward]:
+        if self.cfg.reward == CURVE_REWARD:
+            values["margin_below_curve"] = self.below_curve
+        elif REWARD_METRICS[self.cfg.reward]:
             margins = self.tracker.margins if self.tracker else {m: 0.0 for m in METRICS}
             values.update({f"margin_{m}": margins[m] for m in REWARD_METRICS[self.cfg.reward]})
         assert list(values) == self.observation_names

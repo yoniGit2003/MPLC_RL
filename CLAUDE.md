@@ -7,6 +7,12 @@ Last updated: 2026-12-03 (the sorter plan below is the plan we follow. **Job 135
 ## The research question (set by the user, 2026-11-26; final form 2026-11-29)
 - **The question:** when there are many more modes than masks (N >> M), can an RL controller that steers GA design better devices than the methods in use (WFM, vanilla GD, plain GA, tuned GA), at the same design cost?
 - **Why this regime:** with many masks (M >~ N) even WFM is nearly perfect, so there is nothing to win there. With N >> M, the paper's GA is much better than WFM in crosstalk, but its efficiency is low (~13%). We build on GA (a good algorithm) instead of replacing it.
+- **Since 2026-12-04 (the user): less crosstalk at the same light.** GA's beta buys crosstalk with light, with no
+  best value (job 1819), so "crosstalk alone" can be won by turning one dial. The question is now: can RL lower
+  crosstalk while keeping (or raising) efficiency, better than every other method? Measured as dB below tuned
+  GA's crosstalk-against-light curve (`rl/ga_comparison.py LightCurve`); a design above WFM-like light or below
+  the sweep's range is judged on the curve's extension, which is conservative. The 2026-11-30 rule below still
+  describes the plain-GA comparisons in `compare_methods.py`, which does not yet report the curve margin.
 - **The physical problem decides what "better" means.** For a sorter (the user's supervisor, 2026-11-30): **crosstalk is priority one and decides on its own**; raising efficiency, or at least not hurting it, is a bonus. A small efficiency loss is not a failure; the log only calls out a median loss worse than 10%. Everything else (worst mode, fidelity, speed) is measured and shown but decides nothing. Each later task gets its own leading number in the same shape.
 - **Crosstalk is given in dB as well as %** (10 log10 of the fraction; 2.05% = -16.9 dB), and a gain as both (0.69 dB = 14.7% less). Percentages of a percentage are hard to read; dB is what an optics reader expects.
 - **Also reported, not the verdict:** all four margins over plain GA (`rl/ga_comparison.py`: crosstalk, efficiency, worst mode, speed; score >= 0 = at least as good on all four).
@@ -166,6 +172,13 @@ Later tasks
   plain GA for 0.8% less light, below plain GA on its score on 11/11.
   Still open: whether a simple hand-written beta ramp does as well (the next fair rival), and how far a
   controller trained for "below the curve" can go.
+- **The retrain (decided by the user 2026-12-04): reward `below_curve`.** Each chunk's reward is the change of
+  the design's margin below tuned GA's curve, which adds up to the final margin (minus the flat masks', which no
+  action changes). The curve comes from the sweep's development designs (beta 1-64 on problems 1 and 2), read
+  once and stored in the run. The controller starts at the authors' beta 2 (a point on the curve, margin 0),
+  chooses beta on a log2 scale up to 64, and keeps every other knob; spending light on them now costs reward.
+  Validation picks the policy with the largest mean margin below the curve. Folder
+  `rl_below_curve_55modes_5masks_beta-max64`. Job 1821 (crosstalk only, from tuned GA) is replaced by it.
 - **Then, not yet decided:** the rival is the curve. A controller is better if it has
   less crosstalk at no less light than a point on tuned GA's curve. For the retrain: start at one point beta* of
   the curve and reward the smaller of the crosstalk and efficiency margins over tuned GA at beta*
@@ -325,7 +338,8 @@ Two packages, physics and RL kept apart; experiments in `experiments/` (run as m
   - `run_log.py`: helpers for the scripts: run folder, git commit, timestamps, GPU sync, the text tables of `run.log`, `complex_to_rgb` (picture of a complex field).
 - `rl/` (RL layer, and the playing of every design method):
   - `ga_comparison.py`: the yardstick: `GACurve`, `MarginTracker`, `margins`, `score`; for finished designs `margins_against`, `margin_statistics` / `summary_table` (Wilcoxon), `holm`, `verdict`, `complete_trace` (reads runs from before 2026-11-26).
-  - `env.py`: `MPLCEnv` (reset(task) / step(Action)), `Action` (defaults = change nothing), `GASchedule` (fixed knob schedule = tuned GA; defaults = the authors' GA), `EnvConfig` (K=25, budget = plain GA's cost for 1500 iterations, reward), `REWARD_METRICS` (which margins over plain GA each reward's score is the smallest of: `crosstalk` none, `crosstalk_keep_efficiency` two, `beat_ga` all four), `observation_names(reward)` (24 numbers + one per margin). `env.ga_curve` must be set for the rewards that use margins.
+  - `ga_comparison.py` also has `LightCurve`: tuned GA's final crosstalk against light, and `below(efficiency, crosstalk)`, a design's margin below it (the `below_curve` reward and the question since 2026-12-04).
+  - `env.py`: `MPLCEnv` (reset(task) / step(Action); `env.light_curve` for the `below_curve` reward), `Action` (defaults = change nothing), `GASchedule` (fixed knob schedule = tuned GA; defaults = the authors' GA), `EnvConfig` (K=25, budget = plain GA's cost for 1500 iterations, reward), `REWARD_METRICS` (which margins over plain GA each reward's score is the smallest of: `crosstalk` none, `crosstalk_keep_efficiency` two, `beat_ga` all four), `observation_names(reward)` (24 numbers + one per margin). `env.ga_curve` must be set for the rewards that use margins.
   - `ppo.py`: `ActorCritic` (its `to_action` turns the network's numbers into an `Action`; beta on a log2 scale up to `beta_max`, or linear up to 5 for controllers before 2026-12-03; `beta_start` is what an untrained one plays), `ObservationNorm`, `training_batch` (GAE), `ppo_update`.
   - `designs.py`: one design by any method, recorded the same way: `play_episode` (GA: plain, a `GASchedule`, or the controller), `DesignPlayer` (jobs of kind wfm / gd / plain / schedule / policy on one device), `design_job`. A record holds the trace (crosstalk, efficiency, worst mode and fidelity at every pause, against design cost), the final metrics per mode, the settings chosen, the interventions, `padded_evaluations` (the measuring cost) and optionally the masks.
   - `check_env.py`: acceptance check, `python -m rl.check_env` (tiny, CPU, ~3 min, PASS/FAIL): env = authors' GA, schedule = authors' GA, every action, every reward adding up to what it optimises, what a trace records, GD's cost and progress.

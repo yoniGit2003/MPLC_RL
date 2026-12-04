@@ -59,6 +59,7 @@ from mplc.run_log import git_commit, key_values, now, pct, run_folder, table
 from mplc.sorter import DATA_PATH
 from rl.designs import DesignPlayer, design_job
 from rl.env import GASchedule, RecordedSchedule
+from rl.ga_comparison import LightCurve
 
 RUN_NAME = "baselines"
 LEARNING_RATES = [0.01, 0.03, 0.1, 0.3]   # Adam, radians per step; 0.1 was the best of the first three
@@ -109,17 +110,28 @@ def ga_key(s: GASchedule) -> str:
     return f"ga_b{s.beta:g}"
 
 
+def sweep_designs(folder: Path) -> dict[float, list[dict]]:
+    """The final metrics of the beta sweep kept in `folder` (dev_ga_b<beta>_seed<k>.pt), {beta: [final, ...]}."""
+    finals: dict[float, list[dict]] = {}
+    for path in sorted(Path(folder).glob("dev_ga_b*_seed*.pt")):
+        beta = float(path.stem.removeprefix("dev_ga_b").split("_seed")[0])
+        finals.setdefault(beta, []).append(torch.load(path, weights_only=True)["final"])
+    if len(finals) < 2 or len({len(v) for v in finals.values()}) != 1:
+        raise SystemExit(f"{folder} holds no finished beta sweep (run baselines.py --tune-beta at this size first)")
+    return finals
+
+
 def tuned_beta(folder: Path) -> float:
     """The beta that won the sweep kept in `folder`: the lowest mean final crosstalk over its development
-    designs (dev_ga_b<beta>_seed<k>.pt), i.e. the same choice --tune-beta makes. The RL training reads it
-    to start its controller at tuned GA (train_rl_controller.py --beta-start tuned)."""
-    crosstalk: dict[float, list[float]] = {}
-    for path in Path(folder).glob("dev_ga_b*_seed*.pt"):
-        beta = float(path.stem.removeprefix("dev_ga_b").split("_seed")[0])
-        crosstalk.setdefault(beta, []).append(torch.load(path, weights_only=True)["final"]["crosstalk"])
-    if not crosstalk or len({len(v) for v in crosstalk.values()}) != 1:
-        raise SystemExit(f"{folder} holds no finished beta sweep (run baselines.py --tune-beta at this size first)")
-    return min(crosstalk, key=lambda beta: float(np.mean(crosstalk[beta])))
+    designs, i.e. the same choice --tune-beta makes (train_rl_controller.py --beta-start tuned)."""
+    finals = sweep_designs(folder)
+    return min(finals, key=lambda beta: float(np.mean([f["crosstalk"] for f in finals[beta]])))
+
+
+def light_curve(folder: Path) -> LightCurve:
+    """Tuned GA's crosstalk-against-light curve from the sweep's development designs: what the
+    "below_curve" reward measures against (train_rl_controller.py --reward below_curve)."""
+    return LightCurve.from_designs(sweep_designs(folder))
 
 
 def gd_key(c: GDConfig) -> str:

@@ -52,6 +52,41 @@ class GACurve:
                 for k in CURVE_KEYS}
 
 
+@dataclass
+class LightCurve:
+    """Tuned GA as a curve: the final crosstalk a constant beta reaches, against the light it delivers.
+
+    Raising GA's beta lowers crosstalk and costs light, with no best value (job 1819), so any method can
+    move along this curve by turning one dial. A design is better than tuned GA only if it lies *below*
+    the curve: less crosstalk than the constant beta that delivers the same light. That is what
+    `below` measures, ln(crosstalk of tuned GA at this efficiency / the design's crosstalk): > 0 below the
+    curve, 0 on it (+0.01 is about 1% less crosstalk; times 10 / ln 10 for dB).
+
+    Between the measured betas, ln(crosstalk) is interpolated linearly in ln(efficiency); outside them the
+    end segments are extended. The curve is convex in those coordinates (checked on jobs 1819 and 1822),
+    so the extension lies below the true curve and the margin there is, if anything, too small.
+    """
+    betas: list[float]
+    efficiency: list[float]   # in the order of `betas`
+    crosstalk: list[float]
+
+    @classmethod
+    def from_designs(cls, finals: dict[float, list[dict]]) -> LightCurve:
+        """From the final metrics of constant-beta GA designs, {beta: [final, ...]}; geometric means over problems."""
+        betas = sorted(finals)
+        mean = lambda key: [float(np.exp(np.mean([np.log(f[key]) for f in finals[b]]))) for b in betas]
+        return cls(betas, mean("efficiency"), mean("crosstalk"))
+
+    def below(self, efficiency: float, crosstalk: float) -> float:
+        x, y = np.log(self.efficiency), np.log(self.crosstalk)
+        order = np.argsort(x)
+        x, y = x[order], y[order]
+        e = math.log(efficiency)
+        i = int(np.clip(np.searchsorted(x, e) - 1, 0, len(x) - 2))
+        at = y[i] + (y[i + 1] - y[i]) / (x[i + 1] - x[i]) * (e - x[i])
+        return float(at - math.log(crosstalk))
+
+
 class MarginTracker:
     """A design's margins over GA, updated at every pause; used for the reward and the observation.
 

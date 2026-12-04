@@ -81,7 +81,7 @@ ABLATIONS = {      # experiments/baselines.py: the controller's own path with on
 }
 AUTHORS_BETA = 2.0
 RL_LABELS = {"crosstalk_keep_efficiency": "crosstalk, efficiency kept", "crosstalk": "crosstalk only",
-             "beat_ga": "beat GA on all four"}   # what the controller was trained for
+             "beat_ga": "beat GA on all four", "below_curve": "below tuned GA's curve"}   # what it was trained for
 RL_COLOURS = ["tab:blue", "tab:cyan", "tab:brown", "tab:olive"]
 INTERVENTIONS = PERTURBATIONS[1:]
 FINALS = [("crosstalk", "final crosstalk (%)", True), ("efficiency", "efficiency (%)", False),
