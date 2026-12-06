@@ -63,7 +63,8 @@ from rl.ga_comparison import LightCurve
 
 RUN_NAME = "baselines"
 LEARNING_RATES = [0.01, 0.03, 0.1, 0.3]   # Adam, radians per step; 0.1 was the best of the first three
-BETAS = [1.0, 2.0, 4.0, 5.0, 8.0, 16.0, 32.0, 64.0]  # --tune-beta; the authors use 2; 5 was the old cap
+BETAS = [1.0, 1.25, 1.5, 1.75, 2.0, 4.0, 5.0, 8.0, 16.0, 32.0, 64.0]  # --tune-beta; the authors use 2; 5 was the old cap;
+# 1.25-1.75 (2026-12-06): the curve between 1 and 2, where job 1824's controller ended up (more light than GA)
 # Which knobs each ablation variant replays. "all" is the controller's whole path, so it shows how much
 # of the controller is the schedule alone; the others say which knob carried it.
 ABLATIONS = {"schedule-step": ("step",), "schedule-beta": ("beta",),
