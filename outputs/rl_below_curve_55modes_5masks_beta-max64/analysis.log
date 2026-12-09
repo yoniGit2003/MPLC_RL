@@ -1,0 +1,102 @@
+METHOD COMPARISON
+
+written        2026-12-08 19:27:47
+modes          55
+masks          5
+test_problems  0 200 201 202 203 204 205 206 207 208 209
+problems       11
+
+[definitions]
+all crosstalk/efficiency/fidelity numbers padded (no FFT wrap-around), in %, mode averages unless 'worst'
+crosstalk_db: the same crosstalk in dB, 10 log10 (a fraction of 2.05% is -16.9 dB); less_crosstalk_db: how much lower RL's crosstalk is than the other method's on the same problem (0.69 dB = 14.7% less); less_crosstalk_pct: the same as a percentage
+more_efficiency_pct: how much more light RL's design delivers than theirs (> 0 = RL has more)
+a row whose 'against' is another controller is shown for comparison only; it does not enter 'better than all'
+verdict per pair: crosstalk alone decides - clearly less crosstalk (median > 0 and Holm-corrected p < 0.01; the correction is over one method's comparisons with the methods in use). Efficiency is reported, and a median loss worse than 10% is called out below the table; it is not a failure
+the other metrics (worst mode, fidelity, speed) are measured and shown but decide nothing
+margin over plain GA: log-ratio, > 0 = better; speed = average over all pauses of ln(C_GA / C) at equal design cost; score = the smallest margin (>= 0: at least as good on all four)
+median [IQR]: over the test problems; cost_to_ga_final: design cost (propagations) at which the design first reached plain GA's final crosstalk on the same problem ('never' counts the problems where it did not)
+
+[methods]
+method                                                       from folder                                                     notes
+WFM                             rl_below_curve_55modes_5masks_beta-max64
+GA                              rl_below_curve_55modes_5masks_beta-max64
+RL+GA (below tuned GA's curve)  rl_below_curve_55modes_5masks_beta-max64  reward below_curve, 60 rounds, best policy from round 60
+
+[summary]  median [IQR] over the test problems
+method                                    crosstalk_pct             crosstalk_db           efficiency_pct      worst_crosstalk_pct             fidelity_pct          propagations                 cost_to_ga_final
+WFM                             13.161 [12.804, 13.218]     -8.81 [-8.93, -8.79]  14.443 [14.408, 14.470]  14.846 [14.747, 15.057]  90.806 [90.775, 90.847]  16002 [16002, 16002]                              n/a
+GA                                 2.051 [2.040, 2.053]  -16.88 [-16.90, -16.88]  12.866 [12.823, 12.884]     2.548 [2.500, 2.619]  93.760 [93.751, 93.776]  45005 [45005, 45005]  45005 [43880, 45005] (never: 0)
+RL+GA (below tuned GA's curve)     2.244 [2.223, 2.255]  -16.49 [-16.53, -16.47]  13.519 [13.503, 13.569]     2.791 [2.724, 2.888]  93.987 [93.903, 94.008]  44997 [44997, 45003]                  n/a (never: 11)
+
+[problems]  every design; margins over plain GA on the same problem
+seed                          method  crosstalk_pct  crosstalk_db  efficiency_pct  worst_crosstalk_pct  fidelity_pct  propagations  margin_crosstalk  margin_efficiency  margin_worst_crosstalk  margin_speed    score
+0                                WFM         13.193         -8.80          14.489               14.713        90.856         16002
+0                                 GA          2.052        -16.88          12.842                2.508        93.773         45005
+0     RL+GA (below tuned GA's curve)          2.287        -16.41          13.573                2.952        93.905         44989           -0.1082            +0.0554                 -0.1630       -0.3682  -0.3682
+200                              WFM         13.161         -8.81          14.532               14.794        90.872         16002
+200                               GA          2.078        -16.82          12.928                2.563        93.793         45005
+200   RL+GA (below tuned GA's curve)          2.261        -16.46          13.566                2.791        94.009         44995           -0.0844            +0.0481                 -0.0855       -0.4103  -0.4103
+201                              WFM         13.253         -8.78          14.451               15.845        90.781         16002
+201                               GA          2.053        -16.88          12.877                2.768        93.760         45005
+201   RL+GA (below tuned GA's curve)          2.256        -16.47          13.615                2.937        93.900         45003           -0.0942            +0.0557                 -0.0596       -0.3443  -0.3443
+202                              WFM         12.700         -8.96          14.364               14.899        90.770         16002
+202                               GA          2.053        -16.88          12.866                2.492        93.783         45005
+202   RL+GA (below tuned GA's curve)          2.210        -16.56          13.504                2.838        93.869         44997           -0.0736            +0.0485                 -0.1299       -0.3229  -0.3229
+203                              WFM         13.243         -8.78          14.444               14.780        90.834         16002
+203                               GA          2.051        -16.88          12.826                2.548        93.753         45005
+203   RL+GA (below tuned GA's curve)          2.244        -16.49          13.539                2.734        93.992         44997           -0.0898            +0.0541                 -0.0704       -0.4070  -0.4070
+204                              WFM         12.820         -8.92          14.443               15.344        90.837         16002
+204                               GA          2.008        -16.97          12.785                2.435        93.735         45005
+204   RL+GA (below tuned GA's curve)          2.236        -16.50          13.506                2.749        94.006         44997           -0.1077            +0.0549                 -0.1215       -0.4226  -0.4226
+205                              WFM         12.654         -8.98          14.429               14.073        90.806         16002
+205                               GA          2.045        -16.89          12.819                2.617        93.779         45005
+205   RL+GA (below tuned GA's curve)          2.195        -16.59          13.502                2.714        94.015         44997           -0.0708            +0.0519                 -0.0366       -0.4024  -0.4024
+206                              WFM         13.267         -8.77          14.511               14.846        90.877         16002
+206                               GA          2.088        -16.80          12.953                2.621        93.770         45005
+206   RL+GA (below tuned GA's curve)          2.254        -16.47          13.573                2.696        93.987         45003           -0.0766            +0.0468                 -0.0282       -0.3855  -0.3855
+207                              WFM         12.788         -8.93          14.346               14.966        90.706         16002
+207                               GA          2.034        -16.92          12.869                2.522        93.758         45005
+207   RL+GA (below tuned GA's curve)          2.223        -16.53          13.519                2.997        93.882         45003           -0.0888            +0.0493                 -0.1726       -0.3443  -0.3443
+208                              WFM         13.068         -8.84          14.408               14.431        90.768         16002
+208                               GA          2.035        -16.91          12.810                2.452        93.749         45005
+208   RL+GA (below tuned GA's curve)          2.224        -16.53          13.415                2.670        94.017         45003           -0.0888            +0.0461                 -0.0852       -0.5226  -0.5226
+209                              WFM         13.186         -8.80          14.408               15.149        90.799         16002
+209                               GA          2.045        -16.89          12.890                2.721        93.724         45005
+209   RL+GA (below tuned GA's curve)          2.248        -16.48          13.487                2.803        93.915         45003           -0.0949            +0.0452                 -0.0296       -0.3900  -0.3900
+
+[verdict]  less crosstalk decides; efficiency is reported beside it
+method                          against  less_crosstalk_db median [IQR]  less_crosstalk_pct  problems_less  crosstalk_wilcoxon_p  crosstalk_holm_p  more_efficiency_pct  problems_more  efficiency_wilcoxon_p  verdict
+RL+GA (below tuned GA's curve)      WFM            +7.65 [+7.60, +7.69]               +82.8          11/11              0.000977           0.00195                 -6.4           0/11               0.000977   BETTER
+RL+GA (below tuned GA's curve)       GA            -0.39 [-0.41, -0.35]                -9.3           0/11              0.000977           0.00195                 +5.1          11/11               0.000977       no
+
+crosstalk_holm_p: corrected over one method's comparisons with the methods in use (2 here); against another controller it is the plain p. 11 problems can give p = 0.000977 at best
+
+RL+GA (below tuned GA's curve): not better than GA
+RL+GA (below tuned GA's curve): measuring cost 2.01% of the budget; plain GA gains 0.003 dB in its last 2.01%; smallest crosstalk gain -0.386 dB (against GA) is a loss, so the measuring cost changes nothing
+
+[all four margins over plain GA]  measured, not the verdict
+RL+GA (below tuned GA's curve) against GA
+margin over ga    median      min      max  problems_>=_ga  wilcoxon_p   holm_p
+crosstalk        -0.0888  -0.1082  -0.0708            0/11    0.000977  0.00488
+efficiency       +0.0493  +0.0452  +0.0557           11/11    0.000977  0.00488
+worst_crosstalk  -0.0852  -0.1726  -0.0282            0/11    0.000977  0.00488
+speed            -0.3900  -0.5226  -0.3229            0/11    0.000977  0.00488
+score            -0.3900  -0.5226  -0.3229            0/11    0.000977  0.00488
+at least as good as GA on all four metrics: 0/11 problems
+... and better on at least one of them: 0/11
+
+[behaviour]  RL+GA (below tuned GA's curve), its test designs
+kick per design                                                     0.00
+wfm_sweep per design                                                17.82
+revert_to_best per design                                           0.00
+step size (x authors'), authors' 1: start / lowest / highest / end  +1.254 / +0.490 (at 99% of the budget) / +6.353 (at 30%) / +0.490
+beta, authors' 2: start / lowest / highest / end                    +0.682 / +0.682 (at 0% of the budget) / +3.123 (at 99%) / +3.123
+gamma, authors' 0: start / lowest / highest / end                   -0.039 / -0.238 (at 98% of the budget) / +0.182 (at 39%) / -0.207
+share of decisions with focus                                       0.000
+
+[problem 0]  recomputed from the saved masks (padded); should match [problems]
+method                          crosstalk_pct  efficiency_pct  worst_crosstalk_pct  fidelity_pct
+WFM                                    13.193          14.489               14.713        90.856
+GA                                      2.052          12.842                2.508        93.773
+RL+GA (below tuned GA's curve)          2.287          13.573                2.952        93.905
+

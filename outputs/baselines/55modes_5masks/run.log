@@ -1,11 +1,11 @@
 BASELINES LOG
 
 [run]
-started            2026-12-06 17:48:07
-finished           2026-12-07 02:20:07
+started            2026-12-07 19:37:09
+finished           2026-12-08 03:42:54
 phase              finished
-git_commit         eabcb7b
-slurm_job_id       1836
+git_commit         e71bb1c
+slurm_job_id       1860
 host               srvr-2.taueng.local
 device             NVIDIA GeForce RTX 2080 Ti
 torch              2.6.0+cu124
@@ -24,7 +24,7 @@ data         data/Total_speckle_sorter_bases.mat
 out_root     outputs
 schedules    schedules_job1355.json
 tune_beta    True
-curve_betas  1.25 1.5 1.75 2.5 3.0 3.5 4.0
+curve_betas  0.5 0.75 1.0 1.25 1.5 1.75 2.5 3.0 3.5 4.0
 n_modes      55
 planes       5
 n_px         700
@@ -41,6 +41,8 @@ gd_lr0.01    gd          3.445          12.222               27.036
 gd_lr0.03    gd          3.112          12.630               30.428
 gd_lr0.1     gd          3.056          12.602               20.188
 gd_lr0.3     gd          2.688          12.248               11.314      <-
+ga_b0.5      ga          3.951          13.567                4.710
+ga_b0.75     ga          3.202          13.337                3.764
 ga_b1        ga          2.777          13.186                3.364
 ga_b1.25     ga          2.532          13.138                2.993
 ga_b1.5      ga          2.339          13.060                2.737
@@ -57,6 +59,9 @@ ga_b64       ga          1.262          10.375                1.549      <-
 seed               method           config  crosstalk_pct  crosstalk_db  efficiency_pct  worst_crosstalk_pct  propagations
 0                      gd         gd_lr0.3          2.187        -16.60          12.241                9.082         45001
 0            tuned-ga-b64           ga_b64          1.273        -18.95          10.256                1.574         45005
+0           tuned-ga-b0.5          ga_b0.5          3.833        -14.17          13.464                4.551         45005
+0          tuned-ga-b0.75         ga_b0.75          3.105        -15.08          13.303                3.816         45005
+0             tuned-ga-b1            ga_b1          2.777        -15.56          13.231                3.288         45005
 0          tuned-ga-b1.25         ga_b1.25          2.502        -16.02          13.096                3.194         45005
 0           tuned-ga-b1.5          ga_b1.5          2.289        -16.40          12.929                2.830         45005
 0          tuned-ga-b1.75         ga_b1.75          2.169        -16.64          12.923                2.574         45005
@@ -70,6 +75,9 @@ seed               method           config  crosstalk_pct  crosstalk_db  efficie
 0            schedule-all  step+beta+gamma          1.742        -17.59          12.704                2.165         45005
 200                    gd         gd_lr0.3          2.536        -15.96          12.241                4.794         45001
 200          tuned-ga-b64           ga_b64          1.306        -18.84          10.356                1.616         45005
+200         tuned-ga-b0.5          ga_b0.5          3.866        -14.13          13.556                4.422         45005
+200        tuned-ga-b0.75         ga_b0.75          3.132        -15.04          13.307                3.557         45005
+200           tuned-ga-b1            ga_b1          2.794        -15.54          13.240                3.335         45005
 200        tuned-ga-b1.25         ga_b1.25          2.502        -16.02          13.135                2.914         45005
 200         tuned-ga-b1.5          ga_b1.5          2.300        -16.38          13.022                2.745         45005
 200        tuned-ga-b1.75         ga_b1.75          2.176        -16.62          12.950                2.575         45005
@@ -83,6 +91,9 @@ seed               method           config  crosstalk_pct  crosstalk_db  efficie
 200          schedule-all  step+beta+gamma          1.759        -17.55          12.742                2.192         45005
 201                    gd         gd_lr0.3          1.830        -17.38          12.334                7.079         45001
 201          tuned-ga-b64           ga_b64          1.282        -18.92          10.269                1.835         45005
+201         tuned-ga-b0.5          ga_b0.5          4.018        -13.96          13.592                4.871         45005
+201        tuned-ga-b0.75         ga_b0.75          3.185        -14.97          13.348                3.702         45005
+201           tuned-ga-b1            ga_b1          2.817        -15.50          13.223                3.356         45005
 201        tuned-ga-b1.25         ga_b1.25          2.453        -16.10          12.985                2.853         45005
 201         tuned-ga-b1.5          ga_b1.5          2.281        -16.42          12.982                2.919         45005
 201        tuned-ga-b1.75         ga_b1.75          2.204        -16.57          12.984                2.706         45005
@@ -96,6 +107,9 @@ seed               method           config  crosstalk_pct  crosstalk_db  efficie
 201          schedule-all  step+beta+gamma          1.720        -17.64          12.715                2.157         45005
 202                    gd         gd_lr0.3          1.486        -18.28          12.407                4.129         45001
 202          tuned-ga-b64           ga_b64          1.291        -18.89          10.245                1.728         45005
+202         tuned-ga-b0.5          ga_b0.5          3.756        -14.25          13.475                4.292         45005
+202        tuned-ga-b0.75         ga_b0.75          3.155        -15.01          13.312                3.728         45005
+202           tuned-ga-b1            ga_b1          2.771        -15.57          13.240                3.365         45005
 202        tuned-ga-b1.25         ga_b1.25          2.518        -15.99          13.111                3.072         45005
 202         tuned-ga-b1.5          ga_b1.5          2.310        -16.36          12.987                2.640         45005
 202        tuned-ga-b1.75         ga_b1.75          2.143        -16.69          12.888                2.496         45005
@@ -109,6 +123,9 @@ seed               method           config  crosstalk_pct  crosstalk_db  efficie
 202          schedule-all  step+beta+gamma          1.729        -17.62          12.646                2.116         45005
 203                    gd         gd_lr0.3          2.122        -16.73          12.265                4.824         45001
 203          tuned-ga-b64           ga_b64          1.276        -18.94          10.238                1.678         45005
+203         tuned-ga-b0.5          ga_b0.5          3.754        -14.25          13.425                4.672         45005
+203        tuned-ga-b0.75         ga_b0.75          3.131        -15.04          13.264                4.074         45005
+203           tuned-ga-b1            ga_b1          2.660        -15.75          13.114                3.223         45005
 203        tuned-ga-b1.25         ga_b1.25          2.466        -16.08          13.019                2.869         45005
 203         tuned-ga-b1.5          ga_b1.5          2.313        -16.36          12.978                2.801         45005
 203        tuned-ga-b1.75         ga_b1.75          2.153        -16.67          12.960                2.658         45005
@@ -122,6 +139,9 @@ seed               method           config  crosstalk_pct  crosstalk_db  efficie
 203          schedule-all  step+beta+gamma          1.726        -17.63          12.615                2.094         45005
 204                    gd         gd_lr0.3          3.138        -15.03          12.228               31.497         45001
 204          tuned-ga-b64           ga_b64          1.295        -18.88          10.389                1.676         45005
+204         tuned-ga-b0.5          ga_b0.5          3.705        -14.31          13.422                4.328         45005
+204        tuned-ga-b0.75         ga_b0.75          3.121        -15.06          13.316                3.688         45005
+204           tuned-ga-b1            ga_b1          2.705        -15.68          13.135                3.322         45005
 204        tuned-ga-b1.25         ga_b1.25          2.471        -16.07          13.067                2.858         45005
 204         tuned-ga-b1.5          ga_b1.5          2.303        -16.38          13.016                2.809         45005
 204        tuned-ga-b1.75         ga_b1.75          2.148        -16.68          12.907                2.523         45005
@@ -135,6 +155,9 @@ seed               method           config  crosstalk_pct  crosstalk_db  efficie
 204          schedule-all  step+beta+gamma          1.743        -17.59          12.727                2.199         45005
 205                    gd         gd_lr0.3          2.263        -16.45          12.227                8.979         45001
 205          tuned-ga-b64           ga_b64          1.302        -18.85          10.218                1.696         45005
+205         tuned-ga-b0.5          ga_b0.5          3.811        -14.19          13.398                4.871         45005
+205        tuned-ga-b0.75         ga_b0.75          3.226        -14.91          13.417                3.773         45005
+205           tuned-ga-b1            ga_b1          2.739        -15.62          13.191                3.405         45005
 205        tuned-ga-b1.25         ga_b1.25          2.485        -16.05          13.112                2.969         45005
 205         tuned-ga-b1.5          ga_b1.5          2.295        -16.39          13.007                2.763         45005
 205        tuned-ga-b1.75         ga_b1.75          2.168        -16.64          12.918                2.516         45005
@@ -148,6 +171,9 @@ seed               method           config  crosstalk_pct  crosstalk_db  efficie
 205          schedule-all  step+beta+gamma          1.727        -17.63          12.671                2.126         45005
 206                    gd         gd_lr0.3          2.392        -16.21          12.296               13.277         45001
 206          tuned-ga-b64           ga_b64          1.264        -18.98          10.331                1.761         45005
+206         tuned-ga-b0.5          ga_b0.5          3.968        -14.01          13.588                4.998         45005
+206        tuned-ga-b0.75         ga_b0.75          3.236        -14.90          13.437                3.948         45005
+206           tuned-ga-b1            ga_b1          2.831        -15.48          13.274                3.293         45005
 206        tuned-ga-b1.25         ga_b1.25          2.564        -15.91          13.201                3.082         45005
 206         tuned-ga-b1.5          ga_b1.5          2.302        -16.38          13.092                3.141         45005
 206        tuned-ga-b1.75         ga_b1.75          2.197        -16.58          13.034                2.718         45005
@@ -161,6 +187,9 @@ seed               method           config  crosstalk_pct  crosstalk_db  efficie
 206          schedule-all  step+beta+gamma          1.784        -17.49          12.885                2.225         45005
 207                    gd         gd_lr0.3          2.427        -16.15          12.310               12.756         45001
 207          tuned-ga-b64           ga_b64          1.291        -18.89          10.279                1.843         45005
+207         tuned-ga-b0.5          ga_b0.5          3.837        -14.16          13.443                4.701         45005
+207        tuned-ga-b0.75         ga_b0.75          3.158        -15.01          13.282                3.726         45005
+207           tuned-ga-b1            ga_b1          2.718        -15.66          13.154                3.508         45005
 207        tuned-ga-b1.25         ga_b1.25          2.495        -16.03          13.080                3.066         45005
 207         tuned-ga-b1.5          ga_b1.5          2.312        -16.36          12.998                2.946         45005
 207        tuned-ga-b1.75         ga_b1.75          2.134        -16.71          12.908                2.752         45005
@@ -174,6 +203,9 @@ seed               method           config  crosstalk_pct  crosstalk_db  efficie
 207          schedule-all  step+beta+gamma          1.719        -17.65          12.670                2.168         45005
 208                    gd         gd_lr0.3          3.047        -15.16          12.233               50.517         45001
 208          tuned-ga-b64           ga_b64          1.232        -19.09          10.435                1.726         45005
+208         tuned-ga-b0.5          ga_b0.5          3.846        -14.15          13.490                4.436         45005
+208        tuned-ga-b0.75         ga_b0.75          3.154        -15.01          13.329                3.705         45005
+208           tuned-ga-b1            ga_b1          2.746        -15.61          13.192                3.337         45005
 208        tuned-ga-b1.25         ga_b1.25          2.531        -15.97          13.138                3.005         45005
 208         tuned-ga-b1.5          ga_b1.5          2.325        -16.34          13.013                2.823         45005
 208        tuned-ga-b1.75         ga_b1.75          2.159        -16.66          12.964                2.793         45005
@@ -187,6 +219,9 @@ seed               method           config  crosstalk_pct  crosstalk_db  efficie
 208          schedule-all  step+beta+gamma          1.742        -17.59          12.640                2.454         45005
 209                    gd         gd_lr0.3          2.671        -15.73          12.315               17.245         45001
 209          tuned-ga-b64           ga_b64          1.285        -18.91          10.364                1.664         45005
+209         tuned-ga-b0.5          ga_b0.5          3.934        -14.05          13.495                4.765         45005
+209        tuned-ga-b0.75         ga_b0.75          3.133        -15.04          13.250                3.757         45005
+209           tuned-ga-b1            ga_b1          2.712        -15.67          13.109                3.801         45005
 209        tuned-ga-b1.25         ga_b1.25          2.487        -16.04          13.059                3.055         45005
 209         tuned-ga-b1.5          ga_b1.5          2.283        -16.41          12.972                2.848         45005
 209        tuned-ga-b1.75         ga_b1.75          2.163        -16.65          12.938                2.557         45005
@@ -200,6 +235,10 @@ seed               method           config  crosstalk_pct  crosstalk_db  efficie
 209          schedule-all  step+beta+gamma          1.749        -17.57          12.707                2.156         45005
 
 [files]
+dev_ga_b0.5_seed1.pt
+dev_ga_b0.5_seed2.pt
+dev_ga_b0.75_seed1.pt
+dev_ga_b0.75_seed2.pt
 dev_ga_b1.25_seed1.pt
 dev_ga_b1.25_seed2.pt
 dev_ga_b1.5_seed1.pt
@@ -303,6 +342,28 @@ test_schedule-step_seed206.pt
 test_schedule-step_seed207.pt
 test_schedule-step_seed208.pt
 test_schedule-step_seed209.pt
+test_tuned-ga-b0.5_seed0.pt
+test_tuned-ga-b0.5_seed200.pt
+test_tuned-ga-b0.5_seed201.pt
+test_tuned-ga-b0.5_seed202.pt
+test_tuned-ga-b0.5_seed203.pt
+test_tuned-ga-b0.5_seed204.pt
+test_tuned-ga-b0.5_seed205.pt
+test_tuned-ga-b0.5_seed206.pt
+test_tuned-ga-b0.5_seed207.pt
+test_tuned-ga-b0.5_seed208.pt
+test_tuned-ga-b0.5_seed209.pt
+test_tuned-ga-b0.75_seed0.pt
+test_tuned-ga-b0.75_seed200.pt
+test_tuned-ga-b0.75_seed201.pt
+test_tuned-ga-b0.75_seed202.pt
+test_tuned-ga-b0.75_seed203.pt
+test_tuned-ga-b0.75_seed204.pt
+test_tuned-ga-b0.75_seed205.pt
+test_tuned-ga-b0.75_seed206.pt
+test_tuned-ga-b0.75_seed207.pt
+test_tuned-ga-b0.75_seed208.pt
+test_tuned-ga-b0.75_seed209.pt
 test_tuned-ga-b1.25_seed0.pt
 test_tuned-ga-b1.25_seed200.pt
 test_tuned-ga-b1.25_seed201.pt
@@ -336,6 +397,17 @@ test_tuned-ga-b1.75_seed206.pt
 test_tuned-ga-b1.75_seed207.pt
 test_tuned-ga-b1.75_seed208.pt
 test_tuned-ga-b1.75_seed209.pt
+test_tuned-ga-b1_seed0.pt
+test_tuned-ga-b1_seed200.pt
+test_tuned-ga-b1_seed201.pt
+test_tuned-ga-b1_seed202.pt
+test_tuned-ga-b1_seed203.pt
+test_tuned-ga-b1_seed204.pt
+test_tuned-ga-b1_seed205.pt
+test_tuned-ga-b1_seed206.pt
+test_tuned-ga-b1_seed207.pt
+test_tuned-ga-b1_seed208.pt
+test_tuned-ga-b1_seed209.pt
 test_tuned-ga-b2.5_seed0.pt
 test_tuned-ga-b2.5_seed200.pt
 test_tuned-ga-b2.5_seed201.pt
