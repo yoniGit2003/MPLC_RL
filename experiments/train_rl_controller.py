@@ -32,7 +32,9 @@ networks on the CPU.
 Starting from a trained controller (--init-policy outputs/<run>/policy_best.pt), e.g. at another size:
   --rounds 0   no training: the trained controller as it is, on new problems (zero-shot transfer)
   --rounds N   N rounds of training first (fine-tuning)
-The reward, the observation scaling and how beta is chosen come from the saved controller.
+How beta is chosen and the observation scaling come from the saved controller, and so does the reward
+unless --reward names another one. With another reward the controller sees other margins: it keeps every
+learned weight, and the new margins enter with zero weight, so it starts out playing exactly as it did.
 
 Beta (--beta-max): since 2026-12-03 the controller chooses beta on a log2 scale, up to 64 by default.
 Before, it chose beta itself, capped at 5 (jobs 1355 and 1721); their folders have no _beta-max suffix,
@@ -133,11 +135,12 @@ DEFINITIONS = [
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--reward", choices=REWARDS, default="crosstalk_keep_efficiency")
+    p.add_argument("--reward", choices=REWARDS, default=None,
+                   help="default crosstalk_keep_efficiency; with --init-policy, the starting controller's own")
     p.add_argument("--data", type=Path, default=DATA_PATH, help="built automatically if missing")
     p.add_argument("--out-root", type=Path, default=Path("outputs"))
     p.add_argument("--init-policy", type=Path, default=None,
-                   help="start from this trained controller (a policy_best.pt); its reward replaces --reward")
+                   help="start from this trained controller (a policy_best.pt); its reward too, unless --reward is given")
     p.add_argument("--beta-max", type=float, default=BETA_MAX,
                    help="the controller's highest beta (chosen on a log2 scale); runs before 2026-12-03 had 5 "
                         "and keep it when continued; a value other than the default is part of the folder name")
@@ -322,17 +325,40 @@ def plot_training(state: dict, path: Path) -> None:
 
 # ---------------------------------------------------------------- main
 
-def load_policy(path: Path, hidden: int) -> tuple[ActorCritic, ObservationNorm, dict]:
-    """A saved controller (policy_best.pt): the network, its observation scaling, and what else was saved."""
+def load_policy(path: Path, hidden: int, reward: str | None = None) -> tuple[ActorCritic, ObservationNorm, dict]:
+    """A saved controller (policy_best.pt): the network, its observation scaling, and what else was saved.
+
+    With `reward` other than its own, the network is rebuilt for that reward's observations: every
+    observation both rewards share keeps its learned input weights and scaling, a new one enters with zero
+    weight (and scaling 0 / 1), and one the new reward lacks is dropped. With zero weight on the new numbers
+    the controller first plays exactly as it did; training then learns what they are worth.
+    """
     saved = {**OLD_POLICY_DEFAULTS, **torch.load(path, weights_only=True)}
-    reward = saved["reward"]
-    n_obs = len(observation_names(reward))
-    if len(saved["observation_names"]) != n_obs:
-        raise ValueError(f"{path}: the controller sees {len(saved['observation_names'])} numbers, the {reward} reward {n_obs}")
-    model, norm = ActorCritic(n_obs, hidden, saved["beta_max"], saved["log2_beta"]), ObservationNorm(n_obs)
-    model.load_state_dict(saved["model"])
-    norm.load_state_dict(saved["obs_norm"])
-    return model, norm, saved
+    old_names = list(saved["observation_names"])
+    if len(old_names) != len(observation_names(saved["reward"])):
+        raise ValueError(f"{path}: the controller sees {len(old_names)} numbers, its {saved['reward']} reward "
+                         f"{len(observation_names(saved['reward']))}")
+    old_model = ActorCritic(len(old_names), hidden, saved["beta_max"], saved["log2_beta"])
+    old_model.load_state_dict(saved["model"])
+    old_norm = ObservationNorm(len(old_names))
+    old_norm.load_state_dict(saved["obs_norm"])
+    if reward is None or reward == saved["reward"]:
+        return old_model, old_norm, saved
+    names = observation_names(reward)
+    model, norm = ActorCritic(len(names), hidden, saved["beta_max"], saved["log2_beta"]), ObservationNorm(len(names))
+    state = old_model.state_dict()
+    for key in ("actor.0.weight", "critic.0.weight"):          # the two layers that read the observations
+        weight = torch.zeros(state[key].shape[0], len(names))
+        for j, name in enumerate(names):
+            if name in old_names:
+                weight[:, j] = state[key][:, old_names.index(name)]
+        state[key] = weight
+    model.load_state_dict(state)
+    norm.count = old_norm.count
+    for j, name in enumerate(names):
+        if name in old_names:
+            norm.mean[j], norm.var[j] = old_norm.mean[old_names.index(name)], old_norm.var[old_names.index(name)]
+    return model, norm, {**saved, "reward": reward, "observation_names": names, "started_from_reward": saved["reward"]}
 
 
 def run_name(args: dict) -> str:
@@ -355,12 +381,13 @@ def main() -> None:
     hidden = PPOConfig.hidden
     start_policy = None
     args = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(cli).items()}
+    args["reward"] = args["reward"] or "crosstalk_keep_efficiency"
     args["test_seeds"] = cli.test_seeds or DEFAULT_TEST_SEEDS
     args["log2_beta"] = args["beta_max"] != OLD_POLICY_DEFAULTS["beta_max"]   # --beta-max 5 continues an old run
     args["beta_start"] = (tuned_beta(cli.out_root / "baselines" / f"{cli.n_modes}modes_{cli.planes}masks")
                           if cli.beta_start == "tuned" else float(cli.beta_start))
     if cli.init_policy:
-        start_policy = load_policy(cli.init_policy, hidden)
+        start_policy = load_policy(cli.init_policy, hidden, cli.reward)
         args.update({k: start_policy[2][k] for k in ("reward", "beta_max", "log2_beta")})
     folder = run_folder(cli.out_root, run_name(args))
     # The folder is named after the run, so finding a checkpoint there means this very run was
