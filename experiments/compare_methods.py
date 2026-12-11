@@ -9,7 +9,7 @@ its dial settings, and GA steered by RL. With --sizes, gather such comparisons a
 Where the designs come from (each folder holds test_<method>_seed<k>.pt; all folders must be of one size):
   train_rl_controller.py runs   wfm, ga, rl (each run's controller is one method, named after its reward;
                                 "no retraining" when it is a network trained at another size: --init-policy --rounds 0)
-  baselines.py runs             gd, schedule-<knobs> (the ablation variants), tuned-ga-b<beta> (older runs)
+  baselines.py runs             gd, tuned-ga-b<beta> (points of GA's dial), schedule-<knobs> (the ablation variants)
 Plain GA and WFM are taken from the first folder that has them. Only test problems that every method has
 are compared (paired design).
 

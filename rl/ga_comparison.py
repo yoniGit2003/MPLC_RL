@@ -1,9 +1,7 @@
-"""How a design compares with plain GA: the yardstick of the research question.
+"""How a design compares with plain GA and with tuned GA: the yardsticks.
 
-Research question: at the same design cost, can a controller that steers GA produce designs that are
-at least as good as plain GA on every metric, and better on at least one?
-
-Each metric becomes a margin over GA, a log-ratio: > 0 better than GA, 0 equal, < 0 worse
+Margins over plain GA (reported for every design; the rewards crosstalk_keep_efficiency and beat_ga are
+made of them). Each metric becomes a margin over GA, a log-ratio: > 0 better than GA, 0 equal, < 0 worse
 (+0.01 is about 1% better):
   crosstalk        ln(C_GA / C)     final mode-average crosstalk (lower is better)
   efficiency       ln(E / E_GA)     final mode-average efficiency (higher is better)
@@ -16,6 +14,9 @@ metric cannot be bought with a loss on another.
 
 All values are padded (no FFT wrap-around). GA is described by a `GACurve`: its metrics at each pause
 against design cost, read off (in log) at the design cost the other design had at its own pause.
+
+Below tuned GA's curve (the question since 2026-12-04): `LightCurve`, the final crosstalk each constant
+beta reaches against the light it delivers, and a design's margin below it.
 """
 from __future__ import annotations
 
@@ -63,8 +64,9 @@ class LightCurve:
     curve, 0 on it (+0.01 is about 1% less crosstalk; times 10 / ln 10 for dB).
 
     Between the measured betas, ln(crosstalk) is interpolated linearly in ln(efficiency); outside them the
-    end segments are extended. The curve is convex in those coordinates (checked on jobs 1819 and 1822),
-    so the extension lies below the true curve and the margin there is, if anything, too small.
+    end segments are extended. Where the curve bends below those straight lines the margin is overstated:
+    job 1836 found such a bend between beta 1.75 and 2 on the development problems. So measure the curve
+    densely where a design lands, and do not trust margins that rest on the extension.
     """
     betas: list[float]
     efficiency: list[float]   # in the order of `betas`

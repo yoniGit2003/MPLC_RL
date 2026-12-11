@@ -2,7 +2,7 @@
 test it against plain GA and WFM on problems it never saw.
 
 Research question (CLAUDE.md): at the same design cost, can a controller that steers GA design sorters
-with less crosstalk than the methods in use, without losing efficiency?
+with less crosstalk than the methods in use at the same light (below tuned GA's crosstalk-against-light curve)?
 
 What the controller is trained for (--reward, rl/env.py):
   crosstalk_keep_efficiency  the sorter's rule: the smaller of the crosstalk and efficiency margins

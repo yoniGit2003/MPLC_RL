@@ -18,10 +18,11 @@
                0.01 dB where the controller gains 0.73 dB, so that family is settled.)
 
 Phases. Everything is skipped if its file is already in the folder, so running this again continues it:
-  1. tuning     vanilla GD at each learning rate in LEARNING_RATES, on development problems only
-                (default 1 2; never on validation or test problems). Lowest mean final crosstalk wins.
-  2. test       the chosen GD and the ablation variants (--schedules) on the test problems
-                (default 0 and 200-209), each with its masks.
+  1. tuning     on development problems only (default 1 2; never on validation or test problems):
+                vanilla GD at each learning rate in LEARNING_RATES, and with --tune-beta GA at each beta in
+                BETAS. Lowest mean final crosstalk wins, per kind.
+  2. test       on the test problems (default 0 and 200-209), each with its masks: the chosen GD, the
+                winning beta (--tune-beta), the --curve-betas points, and the ablation variants (--schedules).
 
 All designs: padded metrics at the same design costs as the RL runs, and plain GA's budget.
 
@@ -63,9 +64,9 @@ from rl.ga_comparison import LightCurve
 
 RUN_NAME = "baselines"
 LEARNING_RATES = [0.01, 0.03, 0.1, 0.3]   # Adam, radians per step; 0.1 was the best of the first three
-BETAS = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 4.0, 5.0, 8.0, 16.0, 32.0, 64.0]  # --tune-beta; the authors use 2; 5 was the old cap;
-# 1.25-1.75 (2026-12-06): the curve between 1 and 2, where job 1824's controller ended up (more light than GA)
-# 0.5, 0.75 (2026-12-07): job 1824's controller went past beta 1's light (13.26% at round 45), where the curve was only extrapolated
+# --tune-beta. The authors use 2. 1.25-1.75 (2026-12-06) and 0.5, 0.75 (2026-12-07) were added where job 1824's
+# controller landed, so its margin below the curve rests on measured points, not on the curve's extension.
+BETAS = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 4.0, 5.0, 8.0, 16.0, 32.0, 64.0]
 # Which knobs each ablation variant replays. "all" is the controller's whole path, so it shows how much
 # of the controller is the schedule alone; the others say which knob carried it.
 ABLATIONS = {"schedule-step": ("step",), "schedule-beta": ("beta",),

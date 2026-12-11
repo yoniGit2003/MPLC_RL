@@ -101,7 +101,7 @@ def main() -> None:
                               for k in ("crosstalk", "efficiency", "worst_crosstalk", "fidelity"))))
     results.append(report(f"the measuring cost is recorded ({plain['padded_evaluations']} measurements)",
                           plain["padded_evaluations"] == len(plain["trace"]["propagations"])))
-    schedule = GASchedule(step_end=0.5)   # not plain GA, so the margins are not all 0
+    schedule = GASchedule(beta=3.0)   # not plain GA and not a point of the curve below, so no margin is trivially 0
     schedule_trace = play_episode(env, task, schedule=schedule)["trace"]
     # Tuned GA's curve from constant-beta designs of this problem, for the below_curve reward.
     curve_finals = {beta: [play_episode(env, task, schedule=GASchedule(beta=beta))["final"]] for beta in (1.0, 2.0, 4.0)}

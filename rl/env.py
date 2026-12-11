@@ -16,7 +16,7 @@ Budget: every episode gets the design cost of plain GA for `budget_iterations` i
 propagations. Interventions (kick, WFM sweep, revert) cost propagations too, so a controller that
 uses them gets fewer GA iterations: all comparisons are at equal compute, as the plan requires.
 
-Three rewards (EnvConfig.reward), all on padded metrics (no FFT wrap-around, so no credit for light
+Four rewards (EnvConfig.reward), all on padded metrics (no FFT wrap-around, so no credit for light
 a real device would lose), and all adding up over an episode to the quantity they optimise:
   "crosstalk"      ln(crosstalk before the chunk / after it); sums to ln(start / final crosstalk),
                    so only the final crosstalk is optimised (job 1355).
@@ -98,25 +98,16 @@ class Action:
 
 @dataclass(frozen=True)
 class GASchedule:
-    """A fixed rule for GA's knobs, the same for every problem: the tuned-GA baseline (experiments/baselines.py --tuned-ga).
-
-    The step size falls smoothly from the authors' (x1) at the start of the budget to x step_end at its
-    end, step_scale = step_end ** (budget used); beta and gamma stay constant. No interventions and the
-    authors' mode weighting. The defaults are exactly the authors' GA.
+    """GA with constant knobs, the same for every problem: tuned GA (experiments/baselines.py --tune-beta,
+    --curve-betas). The authors' step size, no interventions and the authors' mode weighting; the defaults
+    are exactly the authors' GA. (A falling step size was tried as tuned GA on 2026-11-29 and gained
+    0.01 dB, so it was removed.)
     """
-    step_end: float = 1.0
     beta: float = GAConfig.beta
     gamma: float = GAConfig.gamma
 
     def action(self, env: MPLCEnv) -> Action:
-        target = self.step_end ** (env.ga.propagations / env.budget)
-        return Action(step_change=target / env.ga.settings.step_scale, beta=self.beta, gamma=self.gamma)
-
-    @property
-    def name(self) -> str:
-        return f"step_end={self.step_end:g} beta={self.beta:g} gamma={self.gamma:g}"
-
-
+        return Action(beta=self.beta, gamma=self.gamma)
 
 
 @dataclass(frozen=True)
@@ -154,6 +145,7 @@ class RecordedSchedule:
     @property
     def name(self) -> str:
         return "+".join(self.knobs)
+
 
 # What the controller sees, in this order. All numbers are independent of the grid size and of
 # the number of modes and planes, so one controller can work across problem sizes.

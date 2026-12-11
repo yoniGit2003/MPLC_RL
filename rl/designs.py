@@ -5,7 +5,7 @@ design budget, plain GA's cost for `iterations` iterations:
   wfm       wavefront matching, 1000 iterations as in Stage A (its propagations are its own cost)
   gd        vanilla gradient descent with Adam (mplc/gradient_descent.py)
   plain     the authors' GA through the environment: Action() at every decision
-  schedule  GA with a fixed rule for its knobs (GASchedule): the tuned-GA baseline
+  schedule  GA with constant knobs (GASchedule): tuned GA, one point of its dial
   replay    GA replaying a controller's recorded knob path (RecordedSchedule), with only some knobs
             switched on: the ablation that asks which knob did the work
   policy    GA steered by the RL controller; sampled actions while training, deterministic otherwise
@@ -14,18 +14,17 @@ design budget, plain GA's cost for `iterations` iterations:
 simulator and the problem data once on a device and plays lists of jobs:
     {"kind": one of KINDS, "seed": problem seed, "deterministic": bool,
      "keep": "decisions" (what PPO needs) | "masks" (test designs) | "trace" (only the metrics),
-     "schedule": GASchedule fields (kind "schedule"), "gd": GDConfig fields (kind "gd")}
+     "schedule": GASchedule or RecordedSchedule fields (kinds "schedule", "replay"), "gd": GDConfig fields (kind "gd")}
 A record holds the trace (padded metrics at every pause, against design cost; GA and GD pause every
 chunk of the budget, i.e. at the same design costs), the final metrics, the interventions, the settings
 chosen (GA kinds) and optionally the decisions and the masks. WFM's trace is unpadded (every 10 iterations).
 """
 from __future__ import annotations
 
+from dataclasses import asdict
 from pathlib import Path
 
 import torch
-
-from dataclasses import asdict
 
 from mplc.algorithms import WFMConfig, run_wfm
 from mplc.gradient_descent import GDConfig, GDStepper, gd_propagations_per_iteration
@@ -132,7 +131,8 @@ class DesignPlayer:
 
     def play(self, jobs: list[dict], model: ActorCritic | None = None, norm: ObservationNorm | None = None,
              ga_curve: GACurve | None = None) -> list[dict]:
-        """The records of `jobs`, in order. `ga_curve` (plain GA's metrics) is needed by the beat_ga reward."""
+        """The records of `jobs`, in order. `ga_curve` (plain GA's metrics) is needed by the rewards made of
+        margins over plain GA (crosstalk_keep_efficiency, beat_ga)."""
         self.env.ga_curve = ga_curve
         return [self._play(job, model, norm) for job in jobs]
 
