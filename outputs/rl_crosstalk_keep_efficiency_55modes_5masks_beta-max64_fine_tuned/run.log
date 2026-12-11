@@ -1,0 +1,204 @@
+RL CONTROLLER TRAINING LOG
+
+[run]
+started            2026-12-09 20:05:30
+finished           2026-12-11 08:40:55
+phase              finished
+git_commit         73f8be1
+slurm_job_id       1987
+host               srvr-1.taueng.local
+device             NVIDIA RTX 5000 Ada Generation
+torch              2.6.0+cu124
+single_precision   True
+reward             crosstalk_keep_efficiency
+N                  55
+M                  5
+beta_choice        log2 scale, 0 to 64, as the starting controller had it
+init_policy        outputs/rl_below_curve_55modes_5masks_beta-max64/policy_best.pt
+policy_parameters  41359
+
+[definitions]
+crosstalk/efficiency/fidelity: padded (no FFT wrap-around), in %, mode averages unless 'worst'
+margin_<metric>: log-ratio over plain GA, > 0 = better than GA (+0.01 ~ 1% better); speed = average over all pauses of ln(C_GA / C) at equal design cost
+score: the smallest of the four margins; >= 0 means at least as good as plain GA on every metric
+validation_reward_score: the smallest margin over the metrics this run's reward is made of (rl/env.py REWARD_METRICS); it picks the best policy
+training rows: averages over the round's training episodes (sampled actions), margins against the reference GA curve (plain GA averaged over the validation problems)
+validation_*: the deterministic policy on the validation problems, margins against plain GA on the same problems
+test margins: RL against plain GA on the same test problem
+return: sum of the episode's rewards (crosstalk reward: ln(start / final crosstalk); beat_ga reward: the final score)
+kicks/wfm_sweeps/reverts: per episode; focus_share: fraction of decisions with the focus mode weighting; final_step_scale: step size at the end, relative to the authors'
+wfm: 1000 iterations as in Stage A (its propagations are its own cost)
+
+[system]
+n_px            700
+pixel_size      1.25e-05
+wavelength      6.33e-07
+plane_spacing   0.05
+input_distance  0.0
+n_planes        5
+
+[ga_config]
+iterations              1500
+alpha                   1.0
+beta                    2.0
+gamma                   0.0
+step                    0.024639942381096416
+warmup_iterations       10
+warmup_step_multiplier  10.0
+equalize_efficiency     True
+eval_every              10
+early_stop              False
+early_stop_delta        1e-05
+
+[env_config]
+chunk_iterations   25
+budget_iterations  1500
+kick_amplitude     0.5
+kick_width_px      10.0
+seed               0
+reward             crosstalk_keep_efficiency
+
+[ppo_config]
+episodes_per_round  8
+epochs              10
+minibatch_size      60
+learning_rate       0.0003
+discount            1.0
+gae_lambda          0.95
+clip                0.2
+value_coef          0.5
+entropy_coef        0.01
+max_grad_norm       0.5
+target_kl           0.03
+hidden              128
+
+[seeds]
+validation  100 101
+test        0 200 201 202 203 204 205 206 207 208 209
+training    10000 to 10159
+
+[validation_baseline]  plain GA on the validation problems
+seed  crosstalk_pct  efficiency_pct  worst_crosstalk_pct  fidelity_pct
+100           2.036          12.855                2.664        93.747
+101           2.030          12.843                2.466        93.762
+
+[training]
+round  episodes  mean_return  final_crosstalk_pct  final_efficiency_pct  final_worst_crosstalk_pct  final_fidelity_pct  margin_crosstalk  margin_efficiency  margin_worst_crosstalk  margin_speed    score  kicks  wfm_sweeps  reverts  focus_share  final_step_scale  entropy  approx_kl  clip_fraction  explained_variance  validation_crosstalk_pct  validation_efficiency_pct  validation_worst_crosstalk_pct  validation_fidelity_pct  validation_score  validation_reward_score  minutes
+1             8      -0.0147                2.016                13.313                      2.538              93.742           +0.0112            +0.0354                 +0.0116       -0.1918  -0.1918   1.88       13.00     0.38        0.098             0.334   -0.178     0.0510          0.286               0.188                                                                                                                                                              89.0
+2            16      -0.0610                2.160                13.381                      2.647              93.723           -0.0548            +0.0405                 -0.0270       -0.2323  -0.2323   2.75       13.88     0.50        0.104             0.344   -0.160     0.0255          0.206               0.744                                                                                                                                                              89.1
+3            24      -0.0662                2.176                13.508                      2.680              93.682           -0.0662            +0.0500                 -0.0418       -0.2612  -0.2612   1.75       17.75     0.00        0.085             0.368   -0.150     0.0250          0.273               0.790                                                                                                                                                              89.1
+4            32      -0.0100                2.024                13.331                      2.497              93.705           +0.0065            +0.0368                 +0.0289       -0.2045  -0.2045   1.88       11.75     0.38        0.079             0.254   -0.213     0.0218          0.253               0.862                                                                                                                                                              89.0
+5            40      -0.2207                2.838                13.120                      3.494              93.679           -0.2178            +0.0191                 -0.1878       -0.2173  -0.3530   3.00       15.12     0.38        0.102             0.477   -0.107     0.0263          0.272               0.533                     2.160                     13.261                           2.704                   93.705           -0.2273                  -0.0601    111.3
+6            48      -0.0179                2.037                13.276                      2.516              93.709           +0.0002            +0.0326                 +0.0209       -0.1674  -0.1674   1.62        9.62     0.88        0.085             0.787   -0.173     0.0181          0.152               0.753                                                                                                                                                              89.0
+7            56      -0.0643                2.149                13.331                      2.679              93.644           -0.0492            +0.0367                 -0.0390       -0.2065  -0.2065   1.12       12.12     0.62        0.100             0.672   -0.168     0.0247          0.299               0.840                                                                                                                                                              89.0
+8            64      -0.0217                2.036                13.305                      2.501              93.763           +0.0030            +0.0348                 +0.0283       -0.2154  -0.2154   2.25       10.25     0.62        0.113             0.494   -0.216     0.0184          0.206               0.890                                                                                                                                                              89.0
+9            72      -0.0324                2.091                13.300                      2.570              93.539           -0.0268            +0.0345                 -0.0001       -0.1818  -0.1818   2.25       12.25     0.38        0.092             0.949   -0.124     0.0215          0.235               0.924                                                                                                                                                              89.0
+10           80      -0.0142                2.047                13.241                      2.499              93.614           -0.0056            +0.0300                 +0.0261       -0.1559  -0.1559   2.12       13.25     0.38        0.113             0.932   -0.095     0.0259          0.270               0.911                     2.228                     13.365                           2.766                   93.625           -0.2260                  -0.0913    111.3
+11           88      -0.0405                2.109                13.251                      2.620              93.653           -0.0354            +0.0308                 -0.0191       -0.1692  -0.1692   2.50       12.38     0.62        0.104             0.817   -0.161     0.0230          0.254               0.913                                                                                                                                                              89.0
+12           96       0.0045                1.913                13.245                      2.403              93.734           +0.0656            +0.0303                 +0.0711       -0.1331  -0.1331   2.25        8.88     0.75        0.098             0.725   -0.226     0.0204          0.234               0.828                                                                                                                                                              89.0
+13          104      -0.0249                1.936                13.231                      2.434              93.799           +0.0598            +0.0292                 +0.0599       -0.1729  -0.1752   2.38       11.88     0.75        0.092             0.784   -0.110     0.0235          0.251               0.854                                                                                                                                                              89.0
+14          112       0.0117                1.945                13.205                      2.377              93.657           +0.0458            +0.0273                 +0.0785       -0.1300  -0.1300   1.50       11.00     1.25        0.102             0.382   -0.194     0.0247          0.276               0.922                                                                                                                                                              89.0
+15          120       0.0178                1.866                13.188                      2.450              93.777           +0.0878            +0.0260                 +0.0477       -0.1292  -0.1292   2.38       13.12     0.00        0.094             0.560   -0.179     0.0184          0.190               0.938                     2.020                     13.345                           2.517                   93.554           -0.1710                  +0.0064    111.3
+16          128       0.0231                1.859                13.199                      2.363              93.658           +0.0909            +0.0268                 +0.0859       -0.1230  -0.1230   2.25       11.25     0.25        0.113             0.472   -0.153     0.0210          0.199               0.924                                                                                                                                                              89.0
+17          136       0.0148                1.874                13.255                      2.276              93.683           +0.0835            +0.0310                 +0.1203       -0.1277  -0.1277   2.38       10.88     0.88        0.102             0.406   -0.156     0.0171          0.175               0.925                                                                                                                                                              89.0
+18          144       0.0169                1.887                13.254                      2.380              93.657           +0.0767            +0.0310                 +0.0760       -0.1246  -0.1246   2.38       13.38     0.50        0.117             0.442   -0.117     0.0235          0.257               0.949                                                                                                                                                              89.1
+19          152       0.0053                1.867                13.109                      2.384              93.733           +0.0894            +0.0200                 +0.0779       -0.1127  -0.1249   3.38       12.00     0.62        0.123             0.836   -0.058     0.0215          0.252               0.941                                                                                                                                                              89.0
+20          160       0.0165                1.804                13.129                      2.281              93.782           +0.1218            +0.0215                 +0.1186       -0.0791  -0.0831   2.75       10.00     0.75        0.140             0.358   -0.143     0.0193          0.217               0.914                     1.850                     12.923                           2.237                   94.002           -0.2491                  +0.0057    111.3
+
+[test_results]
+seed  method  crosstalk_pct  efficiency_pct  worst_crosstalk_pct  loc_fidelity_pct  propagations  margin_crosstalk  margin_efficiency  margin_worst_crosstalk  margin_speed    score  kicks  wfm_sweeps  reverts
+0        wfm         13.193          14.489               14.713            90.856         16002
+0         ga          2.052          12.842                2.508            93.773         45005                                                                                          0           0        0
+0         rl          1.975          13.294                2.355            93.681         44991           +0.0383            +0.0346                 +0.0630       -0.1548  -0.1548      0          13        0
+200      wfm         13.161          14.532               14.794            90.872         16002
+200       ga          2.078          12.928                2.563            93.793         45005                                                                                          0           0        0
+200       rl          2.037          13.402                2.588            93.545         45005           +0.0196            +0.0360                 -0.0100       -0.1542  -0.1542      0          15        0
+201      wfm         13.253          14.451               15.845            90.781         16002
+201       ga          2.053          12.877                2.768            93.760         45005                                                                                          0           0        0
+201       rl          2.067          13.366                3.011            93.493         45005           -0.0071            +0.0372                 -0.0842       -0.1679  -0.1679      0          15        0
+202      wfm         12.700          14.364               14.899            90.770         16002
+202       ga          2.053          12.866                2.492            93.783         45005                                                                                          0           0        0
+202       rl          1.946          13.239                2.320            93.711         44977           +0.0536            +0.0286                 +0.0719       -0.1638  -0.1638      0          11        0
+203      wfm         13.243          14.444               14.780            90.834         16002
+203       ga          2.051          12.826                2.548            93.753         45005                                                                                          0           0        0
+203       rl          1.937          13.250                2.664            93.641         44991           +0.0571            +0.0325                 -0.0443       -0.1466  -0.1466      0          13        0
+204      wfm         12.820          14.443               15.344            90.837         16002
+204       ga          2.008          12.785                2.435            93.735         45005                                                                                          0           0        0
+204       rl          1.936          13.128                2.340            93.595         44991           +0.0365            +0.0265                 +0.0396       -0.1676  -0.1676      0          13        0
+205      wfm         12.654          14.429               14.073            90.806         16002
+205       ga          2.045          12.819                2.617            93.779         45005                                                                                          0           0        0
+205       rl          1.925          13.167                2.473            93.817         44993           +0.0606            +0.0268                 +0.0566       -0.1770  -0.1770      0           9        0
+206      wfm         13.267          14.511               14.846            90.877         16002
+206       ga          2.088          12.953                2.621            93.770         45005                                                                                          0           0        0
+206       rl          2.057          13.442                2.554            93.530         45005           +0.0149            +0.0371                 +0.0260       -0.1546  -0.1546      0          15        0
+207      wfm         12.788          14.346               14.966            90.706         16002
+207       ga          2.034          12.869                2.522            93.758         45005                                                                                          0           0        0
+207       rl          2.050          13.383                2.490            93.483         45005           -0.0082            +0.0392                 +0.0124       -0.1746  -0.1746      0          15        0
+208      wfm         13.068          14.408               14.431            90.768         16002
+208       ga          2.035          12.810                2.452            93.749         45005                                                                                          0           0        0
+208       rl          2.047          13.330                2.595            93.490         45005           -0.0059            +0.0398                 -0.0566       -0.1732  -0.1732      0          15        0
+209      wfm         13.186          14.408               15.149            90.799         16002
+209       ga          2.045          12.890                2.721            93.724         45005                                                                                          0           0        0
+209       rl          2.022          13.302                2.507            93.388         45005           +0.0111            +0.0314                 +0.0819       -0.1391  -0.1391      0          15        0
+
+[test_summary]
+margin over ga    median      min      max  problems_>=_ga  wilcoxon_p
+crosstalk        +0.0196  -0.0082  +0.0606            8/11      0.0137
+efficiency       +0.0346  +0.0265  +0.0398           11/11    0.000977
+worst_crosstalk  +0.0260  -0.0842  +0.0819            7/11       0.465
+speed            -0.1638  -0.1770  -0.1391            0/11    0.000977
+score            -0.1638  -0.1770  -0.1391            0/11    0.000977
+
+rl at least as good as plain GA on all four metrics: 0/11 problems
+rl ... and better on at least one of them: 0/11
+(wilcoxon_p: two-sided signed-rank test of the margins against 0; the plan's threshold is p < 0.01)
+rl crosstalk / wfm crosstalk: median 0.153
+
+[files]
+analysis.log
+answer_margins.png
+checkpoint.pt
+comparison.pt
+controller_behaviour.png
+crosstalk_matrices.png
+crosstalk_vs_light.png
+final_metrics.png
+masks_compared.png
+outputs_compared.png
+policy_best.pt
+problem_overview.png
+test_ga_seed0.pt
+test_ga_seed200.pt
+test_ga_seed201.pt
+test_ga_seed202.pt
+test_ga_seed203.pt
+test_ga_seed204.pt
+test_ga_seed205.pt
+test_ga_seed206.pt
+test_ga_seed207.pt
+test_ga_seed208.pt
+test_ga_seed209.pt
+test_rl_seed0.pt
+test_rl_seed200.pt
+test_rl_seed201.pt
+test_rl_seed202.pt
+test_rl_seed203.pt
+test_rl_seed204.pt
+test_rl_seed205.pt
+test_rl_seed206.pt
+test_rl_seed207.pt
+test_rl_seed208.pt
+test_rl_seed209.pt
+test_wfm_seed0.pt
+test_wfm_seed200.pt
+test_wfm_seed201.pt
+test_wfm_seed202.pt
+test_wfm_seed203.pt
+test_wfm_seed204.pt
+test_wfm_seed205.pt
+test_wfm_seed206.pt
+test_wfm_seed207.pt
+test_wfm_seed208.pt
+test_wfm_seed209.pt
+training_curves.png
+trends_during_design.png
