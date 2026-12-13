@@ -9,7 +9,7 @@
     python -m experiments.presentation_figures outputs/baselines/55modes_5masks \\
         --run "RL, job 1355=outputs/rl_crosstalk_55modes_5masks" \\
         --run "RL, job 1824=outputs/rl_below_curve_55modes_5masks_beta-max64" \\
-        --run "RL, job 1987=outputs/rl_crosstalk_keep_efficiency_55modes_5masks_beta-max64_fine_tuned" \\
+        --run "RL, job 2119=outputs/rl_crosstalk_keep_efficiency_55modes_5masks_beta-max64_fine_tuned" \\
         --behaviour outputs/rl_crosstalk_keep_efficiency_55modes_5masks_beta-max64_fine_tuned \\
         --out outputs/comparison/55modes_5masks
 

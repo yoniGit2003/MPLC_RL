@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Progress report: RL-steered gradient ascent for MPLC design</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/aaaakshat/cm-web-fonts@latest/fonts.css">
+<style>
+@page{size:A4;margin:22mm 22mm 20mm 22mm}
+body{font-family:"Computer Modern Serif","Latin Modern Roman","Times New Roman",serif;font-size:10.2pt;line-height:1.36;color:#000;margin:0;text-align:justify;hyphens:auto}
+h1{font-size:16pt;font-weight:normal;text-align:center;margin:0 0 6pt;line-height:1.25}
+.meta{text-align:center;font-size:10.5pt;margin-bottom:14pt}
+.abstract{margin:0 8mm 12pt;font-size:9.5pt}
+.abstract b{display:block;text-align:center;margin-bottom:3pt}
+h2{font-size:12pt;margin:14pt 0 5pt}
+h3{font-size:10.5pt;margin:9pt 0 3pt}
+p{margin:0 0 6pt}
+p+p{text-indent:1.5em}
+figure{margin:7pt 0 7pt;break-inside:avoid;text-align:center}
+figure img{display:block;margin:0 auto}
+figcaption{font-size:9pt;text-align:justify;margin-top:4pt;line-height:1.3}
+.half{width:50%}.full{width:100%}
+table{border-collapse:collapse;margin:4pt auto 0;font-size:9pt}
+th,td{padding:2pt 8pt;text-align:right}th:first-child,td:first-child{text-align:left}
+thead tr:first-child th{border-top:1.2pt solid #000}thead tr:last-child th{border-bottom:0.6pt solid #000}
+tbody tr:last-child td{border-bottom:1.2pt solid #000}
+tr.sep td{border-top:0.4pt solid #000}
+.tcap{font-size:9pt;text-align:justify;margin:10pt 0 2pt;break-inside:avoid}
+ul{margin:2pt 0 6pt;padding-left:1.4em}li{margin:1pt 0}
+.q{margin:4pt 8mm 8pt;font-style:italic}
+.katex{font-size:1.02em}
+.keep{break-inside:avoid}
+</style>
+</head>
+<body>
+
+<h1>Reinforcement-learning control of gradient-ascent design<br>for multi-plane light converters</h1>
+<div class="meta">Progress report &middot; 13 December 2026</div>
+
+<div class="abstract"><b>Abstract</b>
+We design a 55-mode speckle sorter built from five phase masks, a regime where the number of modes far exceeds the number of masks. The best method in use, adjoint gradient ascent (GA), has a single weight $\beta$ that trades crosstalk against efficiency. We wrap GA in a controller trained with proximal policy optimisation (PPO) that adjusts GA's settings during the design. After 40 rounds of fine-tuning, the controller's designs have 7.0% (0.31 dB) less crosstalk than plain GA <i>and</i> 2.1% more light, on all 11 held-out test problems ($p = 0.002$), at the same design cost. At that efficiency, no fixed $\beta$ comes close: the controller is 1.2 dB below GA's trade-off curve.</div>
+
+<h2>1&nbsp;&nbsp;The problem</h2>
+<p>A multi-plane light converter (MPLC) is a sequence of $M$ phase masks separated by free-space propagation. Here it is a <i>mode sorter</i>: each of $N$ orthogonal input fields (speckle patterns) must be routed to its own Gaussian spot in the output plane (Fig.&nbsp;1). Two numbers describe a design. The <i>crosstalk</i> is the share of a mode's light, among the light reaching the output channels, that falls in the wrong channels (lower is better). The <i>efficiency</i> is the share of a mode's light that reaches its own spot (higher is better). Both are averaged over modes. We use the configuration of Kupianskyi <i>et al.</i> [1]: $N = 55$, $M = 5$, $700 \times 700$ pixels of 12.5&nbsp;µm, $\lambda = 633$&nbsp;nm, 50&nbsp;mm between masks. All numbers below are evaluated on a zero-padded grid, so light leaving the grid is lost rather than wrapped around.</p>
+
+<figure><img class="full" src="fig_device.png" alt="">
+<figcaption><b>Figure 1.</b> The sorting problem (problem 0, the authors' original set of modes). Left: one input speckle mode (brightness = amplitude, hue = phase). Middle: the five phase masks found by our controller (central region, phase 0 to $2\pi$). Right: the output plane with all 55 modes sent in; each lands on its own spot of a triangular array.</figcaption></figure>
+
+<h2>2&nbsp;&nbsp;Research question</h2>
+<p class="q">When there are many more modes than masks ($N \gg M$), can an RL controller that steers GA produce sorters with less crosstalk at equal or higher efficiency than GA and the other methods in use, at the same design cost?</p>
+
+<h2>3&nbsp;&nbsp;Gradient ascent (GA)</h2>
+<p>GA [1] maximises a figure of merit over the mask phases $\theta$. With $u_n$ the output field of input mode $n$, $t_n$ its target spot and $\langle\cdot,\cdot\rangle$ the overlap,</p>
+$$F(\theta) = \sum_n |\langle t_n, u_n\rangle|^2 \;-\; \beta \sum_n \sum_{n' \neq n} |\langle t_{n'}, u_n\rangle|^2 \;\;(+\,\gamma\text{ background term}).$$
+<p>One forward propagation of all modes and one backward (adjoint) propagation give $\partial F/\partial\theta$ for every pixel of every mask. Each pixel then moves by a fixed step in the direction of the gradient's sign, $\theta \leftarrow \theta + \eta\,\mathrm{sign}(\partial F/\partial\theta)$. The authors' settings are $\beta = 2$ and 1500 iterations; the cost of those 1500 iterations is the design budget of every method in this report.</p>
+<p>The weight $\beta$ sets how hard GA suppresses crosstalk relative to collecting light. Sweeping it shows that it has no best value: a larger $\beta$ always lowers crosstalk and always costs efficiency (Table&nbsp;1, grey curve in Fig.&nbsp;2). A design that merely moves along this curve has only turned GA's dial. The claim we test is stronger: a design that lies <i>below</i> the curve, with less crosstalk than any fixed $\beta$ that delivers the same light.</p>
+
+<div class="tcap keep"><b>Table 1.</b> GA with a fixed $\beta$ (medians over the 11 test problems). $\beta = 2$ is plain GA.
+<table>
+<thead><tr><th>$\beta$</th><th>0.5</th><th>1</th><th>1.5</th><th>2</th><th>3</th><th>5</th><th>64</th></tr></thead>
+<tbody>
+<tr><td>Crosstalk (%)</td><td>3.84</td><td>2.75</td><td>2.30</td><td>2.05</td><td>1.78</td><td>1.55</td><td>1.29</td></tr>
+<tr><td>Efficiency (%)</td><td>13.48</td><td>13.19</td><td>13.00</td><td>12.87</td><td>12.68</td><td>12.39</td><td>10.28</td></tr>
+</tbody></table></div>
+
+<h2>4&nbsp;&nbsp;The PPO controller</h2>
+<h3>4.1&nbsp;&nbsp;Proximal policy optimisation</h3>
+<p>PPO [2] is a policy-gradient method of reinforcement learning. A policy network $\pi_\phi(a\,|\,s)$ maps the current state $s$ to a probability distribution over actions $a$, and a second network (the critic) estimates the return expected from $s$. Actions are sampled, so the policy keeps exploring. After a batch of episodes, each action's <i>advantage</i> $\hat A$ measures how much better it turned out than the critic expected. The policy is then updated to make actions with positive advantage more likely, through the clipped objective</p>
+$$L(\phi) = \mathbb{E}\Big[\min\big(r\,\hat A,\ \mathrm{clip}(r,\,1-\epsilon,\,1+\epsilon)\,\hat A\big)\Big],\qquad r = \frac{\pi_\phi(a\,|\,s)}{\pi_{\phi_\text{old}}(a\,|\,s)},$$
+<p>with $\epsilon = 0.2$. The clip stops any action's probability from changing by more than 20% per update; this "proximal" step is what keeps training stable.</p>
+
+<h3>4.2&nbsp;&nbsp;Our implementation</h3>
+<p>GA does the optimisation; the controller only steers it. Every 25 GA iterations it takes one decision, 60 decisions per design, within the same budget as plain GA.</p>
+<ul>
+<li><b>State</b> (24 numbers plus the current margins over plain GA, independent of $N$, $M$ and the grid): crosstalk, efficiency and fidelity and their recent change; worst, median and best mode; gradient size and sign agreement per mask; distance to the best design so far; budget used; the current settings.</li>
+<li><b>Action</b>: a multiplicative change of the step size $\eta$; $\beta$ (on a log scale, up to 64) and $\gamma$; a per-mode weighting; and one intervention (none, a smooth random kick, one wavefront-matching sweep, or a revert to the best masks so far).</li>
+<li><b>Networks</b>: actor and critic are MLPs with two hidden layers of 128 units ($\approx$40k parameters).</li>
+<li><b>Reward</b>: a score of the final design; each decision is rewarded with the change it made to that score, so the rewards sum to the final score. The two runs below differ only in this score.</li>
+<li><b>Protocol</b>: each round plays 8 episodes on fresh training problems (random unitary mixtures of the 55 modes) followed by one PPO update. The policy kept is the best on 2 validation problems. All results are on 11 test problems never used for training or selection: the authors' original set and 10 random mixtures.</li>
+</ul>
+
+<h2>5&nbsp;&nbsp;Results</h2>
+<h3>5.1&nbsp;&nbsp;Job 1824: reward = distance below GA's $\beta$ curve</h3>
+<p>The first controller was rewarded for $\ln\!\big(C_\text{GA}(\beta^\ast)/C\big)$, where $C$ is the design's crosstalk and $C_\text{GA}(\beta^\ast)$ is the crosstalk of the fixed $\beta$ that delivers the same efficiency. It was trained from scratch for 60 rounds (4 days on one GPU). It found a region of high efficiency that no fixed $\beta$ reaches: 13.52% light against plain GA's 12.87% (+5.1%), at 2.24% crosstalk. At that efficiency a fixed $\beta$ gives about 3.8% crosstalk, so the design is about 2.4 dB below the curve (median; this partly rests on extending the curve beyond $\beta = 0.5$). However, its crosstalk is <i>higher</i> than plain GA's (+0.39 dB), so it does not answer the question: it gained light and paid with crosstalk.</p>
+
+<h3>5.2&nbsp;&nbsp;Job 2119: fine-tuned for less crosstalk <i>and</i> more light</h3>
+<p>We then fine-tuned that controller with the score $\min\{\ln(C_\text{GA}/C),\ \ln(E/E_\text{GA})\}$ against plain GA. This score is positive only when the design has both less crosstalk and more light than plain GA (the shaded "goal" region in Fig.&nbsp;2). The fine-tuning ran for 40 rounds (jobs 1987 and 2119, 3 days in total), and the policy from round 30 was selected on validation. The result is in Table&nbsp;2. On every one of the 11 test problems it has both less crosstalk and more efficiency than plain GA. Crosstalk is 7.0% lower (0.31 dB; Wilcoxon signed-rank $p = 0.001$, Holm-corrected $p = 0.002$) and efficiency is 2.1% higher. The worst mode improves too (2.37% vs 2.55%). It reaches plain GA's final crosstalk after 84% of the budget. At its efficiency (13.12%, between $\beta = 1$ and $1.25$ on the measured curve) a fixed $\beta$ gives about 2.55% crosstalk: the controller lies 1.24 dB below the curve (median over the problems, at least 0.99 dB on each).</p>
+
+<div class="tcap keep"><b>Table 2.</b> Final designs on the 11 test problems: median [interquartile range], same design budget (WFM is shown at its converged cost, which is lower). Vanilla GD is Adam on all masks with GA's objective and the best learning rate on development problems.
+<table>
+<thead><tr><th>Method</th><th>Crosstalk (%)</th><th>Crosstalk (dB)</th><th>Efficiency (%)</th></tr></thead>
+<tbody>
+<tr><td>Wavefront matching (WFM)</td><td>13.16 [12.80, 13.22]</td><td>$-8.8$</td><td>14.44</td></tr>
+<tr><td>Vanilla gradient descent</td><td>2.39 [2.16, 2.60]</td><td>$-16.2$</td><td>12.27</td></tr>
+<tr><td>Plain GA ($\beta = 2$)</td><td>2.05 [2.04, 2.05]</td><td>$-16.9$</td><td>12.87</td></tr>
+<tr><td>GA, $\beta = 5$</td><td>1.55 [1.55, 1.55]</td><td>$-18.1$</td><td>12.39</td></tr>
+<tr class="sep"><td>RL + GA, job 1824</td><td>2.24</td><td>$-16.5$</td><td>13.52</td></tr>
+<tr><td><b>RL + GA, job 2119</b></td><td><b>1.91 [1.90, 1.93]</b></td><td><b>$-17.2$</b></td><td><b>13.12</b></td></tr>
+</tbody></table></div>
+
+<figure class="keep"><img class="half" src="fig_tradeoff.png" alt="">
+<figcaption><b>Figure 2.</b> Final crosstalk against efficiency on the test problems (large markers: medians; small: individual problems). Grey: GA with a fixed $\beta$ between 0.5 and 5. Shaded: the goal region, with less crosstalk and more light than plain GA. Job 1824 lies far below the $\beta$ curve but above plain GA's crosstalk; job 2119 lies inside the goal region on every problem. WFM (13.2%, 14.4%) is off the scale.</figcaption></figure>
+
+<h3>5.3&nbsp;&nbsp;What the controller does</h3>
+<p>Both controllers learned the same strategy (Fig.&nbsp;3a). Early in the design they keep $\beta$ <i>below</i> the authors' value, which favours collecting light: job 2119 averages $\beta = 1.65$ over the first quarter of the budget. They then raise it steadily, which cleans up the crosstalk; job 2119 ends at $\beta \approx 3.5$. Job 2119 alternates between a higher and a lower $\beta$ from one decision to the next, hence the zigzag. As a result, crosstalk is worse than plain GA's for most of the design and catches up only in the last fifth (Fig.&nbsp;3b), while the extra light gathered early is kept (Fig.&nbsp;3c). The controller also changes the step size (up to $3.9\times$ the authors' value mid-design, back to $1.1\times$ at the end) and, from 13% to about 50% of the budget, inserts a single wavefront-matching sweep at every other decision. It plays almost the same sequence on every test problem. No fixed $\beta$ can follow this path. An earlier controller (job 1355) was analysed by replaying its settings one at a time, and its gain came from the $\beta$ path; the same ablation has not yet been done for job 2119.</p>
+
+<figure class="keep"><img class="full" src="fig_controller.png" alt="">
+<figcaption><b>Figure 3.</b> During the design (medians over the 11 test problems). (a)&nbsp;The weight $\beta$ chosen by the controllers; plain GA keeps $\beta = 2$. (b)&nbsp;Crosstalk. (c)&nbsp;Efficiency.</figcaption></figure>
+
+<figure class="keep"><img style="width:84%" src="fig_matrices.png" alt="">
+<figcaption><b>Figure 4.</b> Power of each input mode in each output channel (problem 0, normalised per mode, dB). The diagonal is light in the correct channel; everything off it is crosstalk. GA and RL + GA suppress the background far below WFM, and RL + GA does so while delivering more light.</figcaption></figure>
+
+<h2>6&nbsp;&nbsp;Summary and next steps</h2>
+<p>For the 55-mode, 5-mask sorter, a PPO controller that steers GA's settings during the design produces devices with less crosstalk and more light than plain GA on every test problem, and lies well below the trade-off curve of GA with any fixed $\beta$, at the same design cost. It does so mainly by scheduling $\beta$: low early, high late. Next steps:</p>
+<ul>
+<li><b>A simple hand-written $\beta$ ramp</b>, shaped like the learned one, as the next fair baseline: does the network add anything beyond the schedule?</li>
+<li><b>Transfer to 70 modes</b>: the 55-mode controller used unchanged, against one trained at 70 modes. GA's $\beta$ curve at 70 modes (job 2121) has just finished and is the yardstick.</li>
+<li>A repeat training with a different seed, and a robustness check (8-bit phase, $\pm 1$ pixel misalignment).</li>
+<li>Then the two remaining tasks: a random $28 \times 28$ linear circuit and a Zernike-mode sorter.</li>
+</ul>
+
+<h2>References</h2>
+<p style="font-size:9pt;text-indent:0">[1] A. Kupianskyi, S. A. R. Horsley, D. B. Phillips, "High-dimensional spatial mode sorting and optical circuit design using multi-plane light conversion," <i>APL Photonics</i> <b>8</b>, 026101 (2023).<br>
+[2] J. Schulman, F. Wolski, P. Dhariwal, A. Radford, O. Klimov, "Proximal policy optimization algorithms," arXiv:1707.06347 (2017).</p>
+
+<script>
+renderMathInElement(document.body,{delimiters:[{left:"$$",right:"$$",display:true},{left:"$",right:"$",display:false}]});
+</script>
+</body>
+</html>
