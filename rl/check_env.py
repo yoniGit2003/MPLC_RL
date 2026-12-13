@@ -4,7 +4,7 @@
      the same masks, the same trace and the same design cost.
   2. A GA schedule with the authors' values (the tuned-GA baseline's starting point) is that same GA.
   3. Every kind of action runs and gives a finite observation; beta reaches GA as asked, within the
-     controller's own limit.
+     controller's own limit. A recorded path (knobs and interventions) replays to the same design.
   4. Every reward adds up over an episode to what it optimises, and each trace records every metric.
   5. Vanilla GD costs 2 x planes propagations per iteration and lowers the crosstalk.
 
@@ -14,6 +14,8 @@ This is a check, not an experiment, so it prints PASS/FAIL and writes nothing.
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import torch
 
@@ -22,7 +24,7 @@ from mplc.gradient_descent import GDConfig, GDStepper, gd_propagations_per_itera
 from mplc.optics import MPLC, SystemConfig
 from mplc.sorter import DATA_PATH, evaluate_padded, load_speckle_sorter, make_instance
 from rl.designs import play_episode
-from rl.env import CURVE_REWARD, PERTURBATIONS, REWARD_METRICS, Action, EnvConfig, GASchedule, MPLCEnv
+from rl.env import CURVE_REWARD, PERTURBATIONS, REWARD_METRICS, Action, EnvConfig, GASchedule, MPLCEnv, RecordedSchedule
 from rl.ga_comparison import GACurve, LightCurve, margins, score
 from rl.ppo import ActorCritic
 
@@ -91,6 +93,21 @@ def main() -> None:
         plays = model.to_action(model.act(np.zeros(4, dtype=np.float32), deterministic=True)["continuous"], *numbers[1:]).beta
         results.append(report(f"an untrained controller with beta_start {start:g} plays beta {plays:.3f}",
                               abs(plays / start - 1) < 0.05))
+
+    # 3b. The ablation's replay: a design's recorded path (knobs and interventions), replayed whole,
+    #     gives that design back exactly; without its interventions it is a different design.
+    path = RecordedSchedule(step_scale=(1.5, 0.8, 1.0), beta=(1.0, 3.0, 2.5), gamma=(0.0, 0.1, 0.0),
+                            perturbation=("none", "wfm_sweep", "none"))
+    played = play_episode(env, task, schedule=path)
+    s = played["settings"]
+    replay = RecordedSchedule(tuple(s["step_scale"]), tuple(s["beta"]), tuple(s["gamma"]),
+                              perturbation=tuple(s["perturbation"]))
+    replayed = play_episode(env, task, schedule=replay)
+    no_sweeps = play_episode(env, task, schedule=replace(replay, knobs=("step", "beta", "gamma")))
+    results.append(report(f"a recorded path with a WFM sweep replays to the same masks ({played['interventions']})",
+                          played["interventions"]["wfm_sweep"] == 1 and torch.equal(played["masks"], replayed["masks"])))
+    results.append(report("the same path without its interventions is another design",
+                          no_sweeps["interventions"]["wfm_sweep"] == 0 and not torch.equal(played["masks"], no_sweeps["masks"])))
 
     # 4. The rewards: each episode's rewards add up to the quantity that reward optimises, and the
     #    trace records every metric at every pause.

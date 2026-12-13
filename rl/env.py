@@ -64,7 +64,7 @@ CURVE_REWARD = "below_curve"
 REWARDS = tuple(REWARD_METRICS)
 
 PERTURBATIONS = ("none", "kick", "wfm_sweep", "revert_to_best")
-KNOBS = ("step", "beta", "gamma")   # what a RecordedSchedule can replay
+KNOBS = ("step", "beta", "gamma", "interventions")   # what a RecordedSchedule can replay
 
 # Allowed ranges; values outside are clipped. Beta has no upper limit here: a fixed schedule (tuned GA)
 # may use any beta, and the controller's own limit is part of the controller (rl/ppo.py, beta_max).
@@ -116,16 +116,19 @@ class RecordedSchedule:
 
     This is how we ask which part of a trained controller's behaviour did the work. The arrays hold
     one value per decision, exactly as `rl/designs.py` recorded them during a test design, so replaying
-    all of them reproduces that design (no interventions and the authors' mode weighting are assumed,
-    which is what job 1355's controller chose at test time). A knob that is switched off stays at the
-    authors' value for the whole design, so "step" alone, "beta" alone and so on are the same code path.
+    all of them reproduces that design (the authors' mode weighting is assumed, which is what every
+    controller so far chose at test time). A knob that is switched off stays at the authors' value for
+    the whole design ("interventions" off = none), so "step" alone, "beta" alone and so on are the same
+    code path. "interventions" replays the recorded perturbation of each decision (job 2119's
+    controller inserts WFM sweeps); a path recorded without them (job 1355's JSON) replays none.
 
-    `knobs` is any non-empty subset of ("step", "beta", "gamma").
+    `knobs` is any non-empty subset of ("step", "beta", "gamma", "interventions").
     """
     step_scale: tuple[float, ...]
     beta: tuple[float, ...]
     gamma: tuple[float, ...]
-    knobs: tuple[str, ...] = ("step", "beta", "gamma")
+    knobs: tuple[str, ...] = ("step", "beta", "gamma", "interventions")
+    perturbation: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         unknown = set(self.knobs) - set(KNOBS)
@@ -133,14 +136,20 @@ class RecordedSchedule:
             raise ValueError(f"knobs must be a non-empty subset of {KNOBS}; got {self.knobs}")
         if not len(self.step_scale) == len(self.beta) == len(self.gamma):
             raise ValueError("the recorded paths must have the same length")
+        if self.perturbation and len(self.perturbation) != len(self.step_scale):
+            raise ValueError("the recorded interventions must have one entry per decision")
+        if set(self.perturbation) - set(PERTURBATIONS):
+            raise ValueError(f"unknown interventions {set(self.perturbation) - set(PERTURBATIONS)}")
 
     def action(self, env: MPLCEnv) -> Action:
         """The action for the decision the environment is about to take (the last value is held at the end)."""
         i = min(env.decisions, len(self.step_scale) - 1)
         step = self.step_scale[i] if "step" in self.knobs else 1.0
+        replay_interventions = "interventions" in self.knobs and env.decisions < len(self.perturbation)
         return Action(step_change=step / env.ga.settings.step_scale,
                       beta=self.beta[i] if "beta" in self.knobs else GAConfig.beta,
-                      gamma=self.gamma[i] if "gamma" in self.knobs else GAConfig.gamma)
+                      gamma=self.gamma[i] if "gamma" in self.knobs else GAConfig.gamma,
+                      perturbation=self.perturbation[i] if replay_interventions else "none")
 
     @property
     def name(self) -> str:

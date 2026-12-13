@@ -77,6 +77,8 @@ ABLATIONS = {      # experiments/baselines.py: the controller's own path with on
     "schedule-step": ("GA + RL's step path", "tab:pink"),
     "schedule-beta": ("GA + RL's beta path", "tab:olive"),
     "schedule-beta-gamma": ("GA + RL's beta and gamma paths", "tab:gray"),
+    "schedule-interventions": ("GA + RL's WFM sweeps", "tab:cyan"),
+    "schedule-beta-interventions": ("GA + RL's beta path and WFM sweeps", "tab:purple"),
     "schedule-all": ("GA + RL's whole path", "tab:brown"),
 }
 AUTHORS_BETA = 2.0

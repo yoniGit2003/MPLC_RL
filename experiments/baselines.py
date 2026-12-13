@@ -70,7 +70,9 @@ BETAS = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 4.0, 5.0, 8.0, 16.0, 32.0, 64.0]
 # Which knobs each ablation variant replays. "all" is the controller's whole path, so it shows how much
 # of the controller is the schedule alone; the others say which knob carried it.
 ABLATIONS = {"schedule-step": ("step",), "schedule-beta": ("beta",),
-             "schedule-beta-gamma": ("beta", "gamma"), "schedule-all": ("step", "beta", "gamma")}
+             "schedule-beta-gamma": ("beta", "gamma"), "schedule-interventions": ("interventions",),
+             "schedule-beta-interventions": ("beta", "interventions"),
+             "schedule-all": ("step", "beta", "gamma", "interventions")}
 DEFAULT_TEST_SEEDS = [0] + list(range(200, 210))
 
 TUNING_COLUMNS = ["config", "kind", "crosstalk_pct", "efficiency_pct", "worst_crosstalk_pct", "chosen"]
@@ -158,7 +160,7 @@ def load_schedules(path: Path, n_modes: int, planes: int) -> dict[int, dict]:
         for design in sorted(path.glob("test_rl_seed*.pt")):
             seed = design.stem.split("seed")[1]
             settings = torch.load(design, weights_only=True)["settings"]
-            doc["paths"][seed] = {k: list(settings[k]) for k in ("step_scale", "beta", "gamma", "budget_used")}
+            doc["paths"][seed] = {k: list(settings[k]) for k in ("step_scale", "beta", "gamma", "perturbation", "budget_used")}
         if not doc["paths"]:
             raise SystemExit(f"{path} holds no test_rl_*.pt designs to read a controller's path from")
         return {int(seed): values for seed, values in doc["paths"].items()}
@@ -299,7 +301,7 @@ def main() -> None:
                     log(f"test: {method} on problem {seed}")
                     played = schedules[seed]
                     schedule = RecordedSchedule(tuple(played["step_scale"]), tuple(played["beta"]),
-                                                tuple(played["gamma"]), knobs)
+                                                tuple(played["gamma"]), knobs, tuple(played.get("perturbation", ())))
                     record = {**player.play([design_job("replay", seed, keep="masks", schedule=schedule)])[0],
                               "config_key": schedule.name}
                     record.pop("steps", None)
